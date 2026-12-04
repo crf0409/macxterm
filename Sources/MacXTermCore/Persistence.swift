@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Security
 
@@ -78,4 +79,101 @@ public final class SecurityScopedResource: @unchecked Sendable {
         started = url.startAccessingSecurityScopedResource()
     }
     deinit { if started { url.stopAccessingSecurityScopedResource() } }
+}
+public enum StagedUploadStore {
+    public static func defaultRoot() throws -> URL {
+        try JSONStore<TransferJournal>.applicationURL("StagedUploads")
+    }
+    public static func shouldStageDroppedURL(_ url: URL, ownBundleIdentifier: String? = Bundle.main.bundleIdentifier) -> Bool {
+        let path = url.path
+        if path.contains("/Library/Containers/") {
+            if let ownBundleIdentifier, path.contains("/Library/Containers/\(ownBundleIdentifier)/") {
+                return false
+            }
+            return true
+        }
+        return path.contains("/MessageTemp/") || path.hasPrefix("/var/folders/") || path.hasPrefix("/private/var/folders/")
+    }
+    public static func normalizeStagedItem(at url: URL) throws {
+        let fm = FileManager.default
+        let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard values.isSymbolicLink != true else { return }
+        _ = Darwin.chflags(url.path, 0)
+        if values.isDirectory == true {
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+            for child in try fm.contentsOfDirectory(
+                at: url, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [])
+            {
+                try normalizeStagedItem(at: child)
+            }
+        } else {
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        }
+    }
+    public static func stageCopy(
+        of source: URL, in root: URL, preferredName: String? = nil
+    ) throws -> (relativePath: String, stagedURL: URL) {
+        let rawName = (preferredName?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? source.lastPathComponent
+        _ = try RemotePath.join("/", rawName)
+        let stageID = UUID().uuidString
+        let stageDir = root.appendingPathComponent(stageID, isDirectory: true)
+        let fm = FileManager.default
+        try fm.createDirectory(at: stageDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let destination = stageDir.appendingPathComponent(rawName)
+        var cleanDestination = destination
+        do {
+            try copyCoordinatedOrDirect(from: source, to: cleanDestination)
+            try normalizeStagedItem(at: cleanDestination)
+            cleanDestination.removeAllCachedResourceValues()
+            return ("\(stageID)/\(rawName)", cleanDestination)
+        } catch {
+            try? normalizeStagedItem(at: stageDir)
+            try? fm.removeItem(at: stageDir)
+            throw error
+        }
+    }
+    private static func copyCoordinatedOrDirect(from source: URL, to destination: URL) throws {
+        let fm = FileManager.default
+        var coordinatorError: NSError?
+        var copyError: (any Error)?
+        var copied = false
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(readingItemAt: source, options: [.withoutChanges], error: &coordinatorError) { coordinatedURL in
+            do {
+                try fm.copyItem(at: coordinatedURL, to: destination)
+                copied = true
+            } catch {
+                copyError = error
+            }
+        }
+        if copied { return }
+        if fm.fileExists(atPath: destination.path) {
+            try? normalizeStagedItem(at: destination)
+            try? fm.removeItem(at: destination)
+        }
+        do {
+            try fm.copyItem(at: source, to: destination)
+        } catch {
+            throw copyError ?? coordinatorError ?? error
+        }
+    }
+    public static func removeStage(relativePath: String?, in root: URL) {
+        guard let relativePath else { return }
+        let parts = relativePath.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts.contains(".."), !parts.contains("."), !parts.contains("") else { return }
+        let stageDir = root.appendingPathComponent(String(parts[0]), isDirectory: true)
+        try? normalizeStagedItem(at: stageDir)
+        try? FileManager.default.removeItem(at: stageDir)
+    }
+    public static func pruneOrphans(keeping relativePaths: Set<String>, in root: URL) {
+        let keptFolders = Set(relativePaths.compactMap { $0.split(separator: "/").first.map(String.init) })
+        guard let children = try? FileManager.default.contentsOfDirectory(
+            at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        else { return }
+        for child in children where !keptFolders.contains(child.lastPathComponent) {
+            try? normalizeStagedItem(at: child)
+            try? FileManager.default.removeItem(at: child)
+        }
+    }
 }

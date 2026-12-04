@@ -88,8 +88,48 @@ import Testing
     }
     @Test func rejectsBinaryEdit() {
         #expect(throws: MacXError.self) { try RemoteEditCoordinator.validateText(Data([0, 1, 2, 3])) }
+        #expect(throws: MacXError.self) {
+            try RemoteEditCoordinator.validateText(Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
+        }
         #expect(throws: Never.self) { try RemoteEditCoordinator.validateText(Data("中文 UTF8\n".utf8)) }
         #expect(throws: Never.self) { try RemoteEditCoordinator.validateText(Data([255, 254, 65, 0])) }
+        let gb18030 = String.Encoding(
+            rawValue: CFStringConvertEncodingToNSStringEncoding(
+                CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        if let gbkData = "中文 GBK 编码文本\r\n".data(using: gb18030) {
+            #expect(throws: Never.self) { try RemoteEditCoordinator.validateText(gbkData) }
+        }
+    }
+    @Test func stagedUploadUnlocksImmutableReadOnlyFilesAndCleansUp() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let sourceDir = root.appendingPathComponent("source", isDirectory: true)
+        let stageRoot = root.appendingPathComponent("stages", isDirectory: true)
+        try FileManager.default.createDirectory(at: sourceDir, withIntermediateDirectories: true)
+        let lockedFile = sourceDir.appendingPathComponent("微信锁定文件.pdf")
+        defer {
+            _ = chflags(lockedFile.path, 0)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let payload = Data([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x37])
+        try payload.write(to: lockedFile)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: lockedFile.path)
+        #expect(chflags(lockedFile.path, UInt32(UF_IMMUTABLE)) == 0)
+
+        let staged = try StagedUploadStore.stageCopy(of: lockedFile, in: stageRoot)
+        #expect(try Data(contentsOf: staged.stagedURL) == payload)
+        let values = try staged.stagedURL.resourceValues(forKeys: [.isUserImmutableKey])
+        #expect(values.isUserImmutable != true)
+        let mode = try FileManager.default.attributesOfItem(atPath: staged.stagedURL.path)[.posixPermissions] as? Int
+        #expect(mode == 0o600)
+
+        StagedUploadStore.removeStage(relativePath: staged.relativePath, in: stageRoot)
+        #expect(!FileManager.default.fileExists(atPath: staged.stagedURL.path))
+
+        let wechatContainerURL = URL(
+            fileURLWithPath: "/Users/mock/Library/Containers/com.tencent.xinWeChat/Data/Documents/a.zip")
+        let downloadsURL = URL(fileURLWithPath: "/Users/mock/Downloads/a.zip")
+        #expect(StagedUploadStore.shouldStageDroppedURL(wechatContainerURL, ownBundleIdentifier: "app.macxterm.MacXTerm"))
+        #expect(!StagedUploadStore.shouldStageDroppedURL(downloadsURL, ownBundleIdentifier: "app.macxterm.MacXTerm"))
     }
     @Test func corruptionDoesNotResetConfiguration() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -118,6 +158,25 @@ import Testing
         #expect(row["secret"] == nil)
         let mode = try FileManager.default.attributesOfItem(atPath: store.url.path)[.posixPermissions] as? Int
         #expect(mode == 0o600)
+    }
+    @Test func hiddenDotFilesShowByDefaultAndMigrateOldConfigurations() throws {
+        let entries = [
+            RemoteEntry(path: "/home/user/.local", name: ".local", attributes: .init(size: 4096, permissions: 0o040755, modified: 0)),
+            RemoteEntry(path: "/home/user/.bashrc", name: ".bashrc", attributes: .init(size: 128, permissions: 0o100644, modified: 0)),
+            RemoteEntry(path: "/home/user/docs", name: "docs", attributes: .init(size: 4096, permissions: 0o040755, modified: 0)),
+        ]
+        #expect(AppConfiguration().showHiddenFiles == true)
+        #expect(RemoteEntry.visibleEntries(entries, showHidden: true).map(\.name) == [".local", ".bashrc", "docs"])
+        #expect(RemoteEntry.visibleEntries(entries, showHidden: false).map(\.name) == ["docs"])
+
+        let legacyJSON = Data(#"{"version":1,"hosts":[],"tunnels":[],"knownHosts":{},"terminalTheme":"dark"}"#.utf8)
+        let decoded = try JSONDecoder().decode(AppConfiguration.self, from: legacyJSON)
+        #expect(decoded.showHiddenFiles == true)
+
+        var updated = decoded
+        updated.showHiddenFiles = false
+        let roundTrip = try JSONDecoder().decode(AppConfiguration.self, from: JSONEncoder().encode(updated))
+        #expect(roundTrip.showHiddenFiles == false)
     }
     @Test func fingerprintStable() {
         let identity = ServerIdentity(hostname: "EXAMPLE.COM", port: 2222, key: Data("host-key".utf8))

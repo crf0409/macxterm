@@ -1,3 +1,4 @@
+import CoreFoundation
 import Darwin
 import Foundation
 
@@ -98,6 +99,18 @@ public actor RemoteEditCoordinator {
         records.removeAll { $0.id == id }
         try persist()
     }
+    public func stopAllIdle() throws {
+        let removableIDs = Set(records.map(\.id)).subtracting(uploading)
+        guard !removableIDs.isEmpty else { return }
+        for id in removableIDs {
+            debounce[id]?.cancel()
+            debounce[id] = nil
+            monitors[id] = nil
+            clients[id] = nil
+        }
+        records.removeAll { removableIDs.contains($0.id) }
+        try persist()
+    }
     public func pauseAll() {
         for task in debounce.values { task.cancel() }
         debounce = [:]
@@ -135,11 +148,21 @@ public actor RemoteEditCoordinator {
     }
     public static func validateText(_ data: Data) throws {
         guard data.count <= maximumFileSize else { throw MacXError.message("自动编辑仅支持不超过 20 MB 的文件。") }
+        if data.isEmpty { return }
         let utf16 = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
-        guard
-            (utf16 && data.count % 2 == 0 && String(data: data, encoding: .utf16) != nil)
-                || (!data.contains(0) && String(data: data, encoding: .utf8) != nil)
-        else { throw MacXError.message("该文件不是支持的 UTF-8/UTF-16 文本，请使用下载功能。") }
+        if utf16 && data.count % 2 == 0 && String(data: data, encoding: .utf16) != nil { return }
+        guard !data.contains(0) else { throw MacXError.nonTextFile }
+        if String(data: data, encoding: .utf8) != nil { return }
+        let hasBinaryControl = data.contains { byte in
+            (0x01...0x07).contains(byte) || (0x0E...0x1A).contains(byte) || (0x1C...0x1F).contains(byte)
+        }
+        if !hasBinaryControl {
+            let gb18030 = String.Encoding(
+                rawValue: CFStringConvertEncodingToNSStringEncoding(
+                    CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+            if String(data: data, encoding: gb18030) != nil { return }
+        }
+        throw MacXError.nonTextFile
     }
     private func bind(_ id: UUID, client: SFTPService) {
         guard let record = records.first(where: { $0.id == id }) else { return }

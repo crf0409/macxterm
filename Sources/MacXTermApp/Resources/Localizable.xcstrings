@@ -1,6 +1,17 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "Mac 本机": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 本机"
+          }
+        }
+      }
+    },
     "RDP 端口": {
       "extractionState": "manual",
       "localizations": {
@@ -122,6 +133,17 @@
         }
       }
     },
+    "上下分屏": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上下分屏"
+          }
+        }
+      }
+    },
     "上传": {
       "extractionState": "manual",
       "localizations": {
@@ -144,6 +166,17 @@
         }
       }
     },
+    "上级网盘目录": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上级网盘目录"
+          }
+        }
+      }
+    },
     "下载": {
       "extractionState": "manual",
       "localizations": {
@@ -151,6 +184,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "下载"
+          }
+        }
+      }
+    },
+    "下载所选": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下载所选"
           }
         }
       }
@@ -206,6 +250,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "传输任务会显示在这里"
+          }
+        }
+      }
+    },
+    "使用 bypy 的百度 OAuth 授权流程兑换授权码。本机令牌保存到系统钥匙串；服务器令牌保存在所选服务器的私有目录。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 bypy 的百度 OAuth 授权流程兑换授权码。本机令牌保存到系统钥匙串；服务器令牌保存在所选服务器的私有目录。"
+          }
+        }
+      }
+    },
+    "例如 ~/Downloads": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例如 ~/Downloads"
           }
         }
       }
@@ -364,6 +430,17 @@
         }
       }
     },
+    "关闭提示": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭提示"
+          }
+        }
+      }
+    },
     "关闭标签": {
       "extractionState": "manual",
       "localizations": {
@@ -415,6 +492,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "准备就绪"
+          }
+        }
+      }
+    },
+    "分屏": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分屏"
           }
         }
       }
@@ -540,6 +628,17 @@
         }
       }
     },
+    "合并分屏": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合并分屏"
+          }
+        }
+      }
+    },
     "名称": {
       "extractionState": "manual",
       "localizations": {
@@ -558,6 +657,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "在 Finder 中查看本地副本"
+          }
+        }
+      }
+    },
+    "在线预览": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在线预览"
           }
         }
       }
@@ -584,6 +694,50 @@
         }
       }
     },
+    "复制 bypy download 命令": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制 bypy download 命令"
+          }
+        }
+      }
+    },
+    "复制命令": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制命令"
+          }
+        }
+      }
+    },
+    "复制文件名": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制文件名"
+          }
+        }
+      }
+    },
+    "复制网盘相对路径": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制网盘相对路径"
+          }
+        }
+      }
+    },
     "复制路径": {
       "extractionState": "manual",
       "localizations": {
@@ -591,6 +745,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "复制路径"
+          }
+        }
+      }
+    },
+    "大文件网盘上传与下载": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大文件网盘上传与下载"
           }
         }
       }
@@ -628,6 +793,17 @@
         }
       }
     },
+    "完成授权": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完成授权"
+          }
+        }
+      }
+    },
     "密码": {
       "extractionState": "manual",
       "localizations": {
@@ -646,6 +822,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "密码与私钥"
+          }
+        }
+      }
+    },
+    "导入已有 bypy.json": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入已有 bypy.json"
           }
         }
       }
@@ -694,6 +881,17 @@
         }
       }
     },
+    "左右分屏": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "左右分屏"
+          }
+        }
+      }
+    },
     "已运行 ": {
       "extractionState": "manual",
       "localizations": {
@@ -734,6 +932,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开 XRDP / RDP 远程桌面"
+          }
+        }
+      }
+    },
+    "打开百度授权页面": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开百度授权页面"
           }
         }
       }
@@ -782,6 +991,39 @@
         }
       }
     },
+    "执行位置": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "执行位置"
+          }
+        }
+      }
+    },
+    "拖动标签到工作区边缘也可分屏": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拖动标签到工作区边缘也可分屏"
+          }
+        }
+      }
+    },
+    "拖拽上传、直接下载、一键复制文件名": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拖拽上传、直接下载、一键复制文件名"
+          }
+        }
+      }
+    },
     "拖拽传输": {
       "extractionState": "manual",
       "localizations": {
@@ -811,6 +1053,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "按网卡分别显示，不合计虚拟网卡以避免重复计数。"
+          }
+        }
+      }
+    },
+    "授权设置": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "授权设置"
           }
         }
       }
@@ -980,6 +1233,17 @@
         }
       }
     },
+    "显示或隐藏以 . 开头的文件": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示或隐藏以 . 开头的文件"
+          }
+        }
+      }
+    },
     "显示隐藏文件": {
       "extractionState": "manual",
       "localizations": {
@@ -1002,6 +1266,17 @@
         }
       }
     },
+    "替换同名项目并重试": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "替换同名项目并重试"
+          }
+        }
+      }
+    },
     "最近 5 分钟": {
       "extractionState": "manual",
       "localizations": {
@@ -1009,6 +1284,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "最近 5 分钟"
+          }
+        }
+      }
+    },
+    "服务器下载目录": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器下载目录"
           }
         }
       }
@@ -1042,6 +1328,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "服务器状态面板支持 Linux 主机。"
+          }
+        }
+      }
+    },
+    "服务器要上传的文件或文件夹路径": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器要上传的文件或文件夹路径"
           }
         }
       }
@@ -1200,6 +1497,17 @@
         }
       }
     },
+    "正在打开文件…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在打开文件…"
+          }
+        }
+      }
+    },
     "正在打开编辑器…": {
       "extractionState": "manual",
       "localizations": {
@@ -1262,6 +1570,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "添加第一台主机"
+          }
+        }
+      }
+    },
+    "清空记录": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清空记录"
           }
         }
       }
@@ -1387,6 +1706,39 @@
         }
       }
     },
+    "百度网盘": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "百度网盘"
+          }
+        }
+      }
+    },
+    "百度网盘 · 大文件传输": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "百度网盘 · 大文件传输"
+          }
+        }
+      }
+    },
+    "百度网盘…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "百度网盘…"
+          }
+        }
+      }
+    },
     "监听地址": {
       "extractionState": "manual",
       "localizations": {
@@ -1475,6 +1827,39 @@
         }
       }
     },
+    "移到下方分屏": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移到下方分屏"
+          }
+        }
+      }
+    },
+    "移到另一窗格": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移到另一窗格"
+          }
+        }
+      }
+    },
+    "移到右侧分屏": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移到右侧分屏"
+          }
+        }
+      }
+    },
     "移除任务记录": {
       "extractionState": "manual",
       "localizations": {
@@ -1482,6 +1867,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "移除任务记录"
+          }
+        }
+      }
+    },
+    "移除所有未在运行或排队的传输记录": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除所有未在运行或排队的传输记录"
           }
         }
       }
@@ -1504,6 +1900,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "端口转发…"
+          }
+        }
+      }
+    },
+    "粘贴百度页面给出的授权码": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粘贴百度页面给出的授权码"
           }
         }
       }
@@ -1552,6 +1959,28 @@
         }
       }
     },
+    "结束全部编辑": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "结束全部编辑"
+          }
+        }
+      }
+    },
+    "结束所有未在回传的远程编辑并保留本地副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "结束所有未在回传的远程编辑并保留本地副本"
+          }
+        }
+      }
+    },
     "结束编辑并保留本地副本": {
       "extractionState": "manual",
       "localizations": {
@@ -1596,6 +2025,28 @@
         }
       }
     },
+    "网盘传输任务": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网盘传输任务"
+          }
+        }
+      }
+    },
+    "网盘路径": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网盘路径"
+          }
+        }
+      }
+    },
     "网络速率": {
       "extractionState": "manual",
       "localizations": {
@@ -1625,6 +2076,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "设置 ⌘,"
+          }
+        }
+      }
+    },
+    "访问范围 /apps/bypy · 大文件分块传输 · 本机与各服务器分别授权": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "访问范围 /apps/bypy · 大文件分块传输 · 本机与各服务器分别授权"
           }
         }
       }
@@ -1867,6 +2329,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "重试"
+          }
+        }
+      }
+    },
+    "隐藏文件": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏文件"
           }
         }
       }

@@ -43,9 +43,18 @@ struct FileBrowserView: View {
                     Label("下载", systemImage: "arrow.down.doc")
                 }.disabled(tab.selectedEntry == nil)
                 Spacer()
-                Toggle(isOn: $tab.showHidden) { Image(systemName: tab.showHidden ? "eye" : "eye.slash") }.toggleStyle(
-                    .button
-                ).help("显示隐藏文件")
+                Toggle(isOn: Binding(
+                    get: { model.configuration.showHiddenFiles },
+                    set: { visible in
+                        model.configuration.showHiddenFiles = visible
+                        model.saveConfiguration()
+                        if !visible, let entry = tab.selectedEntry, entry.name.hasPrefix(".") {
+                            tab.selectedFile = nil
+                        }
+                    }
+                )) {
+                    Label("隐藏文件", systemImage: model.configuration.showHiddenFiles ? "eye" : "eye.slash")
+                }.toggleStyle(.button).help("显示或隐藏以 . 开头的文件")
             }.font(.caption).buttonStyle(.borderless).padding(10)
             if tab.loadingFiles { ProgressView().controlSize(.small).padding(10) }
             if !tab.fileError.isEmpty {
@@ -56,7 +65,7 @@ struct FileBrowserView: View {
                 }.padding(12).foregroundStyle(.secondary)
             }
             List(selection: $tab.selectedFile) {
-                ForEach(tab.entries.filter { tab.showHidden || !$0.name.hasPrefix(".") }) { entry in
+                ForEach(RemoteEntry.visibleEntries(tab.entries, showHidden: model.configuration.showHiddenFiles)) { entry in
                     HStack(spacing: 9) {
                         Image(
                             systemName: entry.attributes.isSymbolicLink
@@ -119,9 +128,14 @@ struct FileBrowserView: View {
             }
         }
     }
-    private func acceptUploadDrop(_ urls: [URL]) {
-        guard tab.fileService != nil else { return }
+    private func acceptUploadDrop(_ item: PreparedUploadDrop) {
+        guard tab.fileService != nil else {
+            if case .staged(_, let relativePath) = item, let root = try? StagedUploadStore.defaultRoot() {
+                StagedUploadStore.removeStage(relativePath: relativePath, in: root)
+            }
+            return
+        }
         let directory = tab.directory
-        model.upload(urls, tab: tab, directory: directory)
+        model.uploadDropped(item, tab: tab, directory: directory)
     }
 }

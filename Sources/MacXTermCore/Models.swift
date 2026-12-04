@@ -3,13 +3,14 @@ import Foundation
 
 public enum MacXError: Error, LocalizedError, Sendable, Equatable {
     case message(String)
-    case conflict, missingFile, cancelled
+    case conflict, missingFile, cancelled, nonTextFile
     public var errorDescription: String? {
         switch self {
         case .message(let text): text
         case .conflict: "远端文件已变化。已保留本地修改，请处理冲突后继续。"
         case .missingFile: "文件不存在或已被移走。"
         case .cancelled: "操作已取消。"
+        case .nonTextFile: "该文件不是支持的文本格式，请使用在线预览或下载功能。"
         }
     }
 }
@@ -125,6 +126,9 @@ public struct RemoteEntry: Identifiable, Hashable, Sendable {
         self.name = name
         self.attributes = attributes
     }
+    public static func visibleEntries(_ entries: [RemoteEntry], showHidden: Bool) -> [RemoteEntry] {
+        showHidden ? entries : entries.filter { !$0.name.hasPrefix(".") }
+    }
 }
 public enum RemotePath {
     public static func join(_ directory: String, _ name: String) throws -> String {
@@ -167,7 +171,25 @@ public struct AppConfiguration: Codable, Sendable {
     public var editorDisplayName: String?
     public var downloadDirectoryBookmark: Data?
     public var terminalTheme = "dark"
+    public var showHiddenFiles = true
     public init() {}
+    private enum CodingKeys: String, CodingKey {
+        case version, hosts, tunnels, knownHosts, editDirectoryBookmark, editorBookmark,
+            editorDisplayName, downloadDirectoryBookmark, terminalTheme, showHiddenFiles
+    }
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        hosts = try c.decode([HostProfile].self, forKey: .hosts)
+        tunnels = try c.decode([TunnelRule].self, forKey: .tunnels)
+        knownHosts = try c.decode([String: Data].self, forKey: .knownHosts)
+        editDirectoryBookmark = try c.decodeIfPresent(Data.self, forKey: .editDirectoryBookmark)
+        editorBookmark = try c.decodeIfPresent(Data.self, forKey: .editorBookmark)
+        editorDisplayName = try c.decodeIfPresent(String.self, forKey: .editorDisplayName)
+        downloadDirectoryBookmark = try c.decodeIfPresent(Data.self, forKey: .downloadDirectoryBookmark)
+        terminalTheme = try c.decode(String.self, forKey: .terminalTheme)
+        showHiddenFiles = try c.decodeIfPresent(Bool.self, forKey: .showHiddenFiles) ?? true
+    }
 }
 public enum TransferDirection: String, Codable, Sendable { case upload, download, edit }
 public enum JobState: String, Codable, Sendable { case queued, running, completed, failed, cancelled, conflict, paused }
@@ -191,23 +213,33 @@ public struct PendingTransfer: Identifiable, Codable, Sendable {
     public var remotePath: String
     public var scopeBookmark: Data
     public var destinationName: String?
+    public var stagedRelativePath: String?
     public var replaceExisting: Bool
     public var id: UUID { task.id }
     public init(
         task: TransferTask, hostID: UUID, remotePath: String, scopeBookmark: Data, destinationName: String?,
-        replaceExisting: Bool
+        replaceExisting: Bool, stagedRelativePath: String? = nil
     ) {
         self.task = task
         self.hostID = hostID
         self.remotePath = remotePath
         self.scopeBookmark = scopeBookmark
         self.destinationName = destinationName
+        self.stagedRelativePath = stagedRelativePath
         self.replaceExisting = replaceExisting
     }
     public func localURL(in scope: URL) throws -> URL {
         guard let destinationName else { return scope }
         _ = try RemotePath.join("/", destinationName)
         return scope.appendingPathComponent(destinationName)
+    }
+    public func stagedURL(in root: URL) throws -> URL? {
+        guard let stagedRelativePath else { return nil }
+        let parts = stagedRelativePath.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts.contains(".."), !parts.contains("."), !parts.contains("") else {
+            throw MacXError.message("暂存上传路径无效。")
+        }
+        return root.appendingPathComponent(stagedRelativePath)
     }
 }
 public struct TransferJournal: Codable, Sendable {
@@ -222,6 +254,11 @@ public struct TransferJournal: Codable, Sendable {
             records[i].task.detail = "上次传输未完成，选择恢复后从头传输"
             records[i].task.completedBytes = 0
             records[i].task.totalBytes = 0
+        }
+    }
+    public mutating func clearInactive(keeping activeIDs: Set<UUID> = []) {
+        records.removeAll { record in
+            !activeIDs.contains(record.id) && record.task.state != .running && record.task.state != .queued
         }
     }
 }

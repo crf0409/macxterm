@@ -86,4 +86,45 @@ import Testing
             scopeBookmark: Data(), destinationName: "../outside", replaceExisting: false)
         #expect(throws: MacXError.self) { try record.localURL(in: URL(fileURLWithPath: "/safe")) }
     }
+    @Test func clearInactivePreservesRunningAndQueuedTransfers() {
+        var paused = TransferTask(name: "paused.zip", direction: .download)
+        paused.state = .paused
+        var failed = TransferTask(name: "failed.zip", direction: .upload)
+        failed.state = .failed
+        var running = TransferTask(name: "running.zip", direction: .upload)
+        running.state = .running
+        var queued = TransferTask(name: "queued.zip", direction: .download)
+        queued.state = .queued
+
+        var journal = TransferJournal()
+        journal.records = [paused, failed, running, queued].map { task in
+            PendingTransfer(
+                task: task, hostID: UUID(), remotePath: "/\(task.name)", scopeBookmark: Data([1]),
+                destinationName: nil, replaceExisting: false)
+        }
+        journal.clearInactive()
+        #expect(journal.records.map(\.id) == [running.id, queued.id])
+    }
+    @Test func stopAllIdleClearsRemoteEditRecordsWhileKeepingLocalCopies() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let relative = "MacXTerm/\(UUID().uuidString)/hash/session/test.txt"
+        let localFile = root.appendingPathComponent(relative)
+        try FileManager.default.createDirectory(
+            at: localFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("hello\n".utf8).write(to: localFile)
+
+        let storeURL = root.appendingPathComponent("remote-edits.json")
+        let session = RemoteEditSession(
+            hostID: UUID(), remotePath: "/tmp/test.txt", localRelativePath: relative, hash: "h1")
+        try JSONStore<[RemoteEditSession]>(url: storeURL).save([session])
+
+        let coordinator = try RemoteEditCoordinator(root: root, storeURL: storeURL) { _ in }
+        #expect(await coordinator.sessions().count == 1)
+        try await coordinator.stopAllIdle()
+        #expect(await coordinator.sessions().isEmpty)
+        #expect(FileManager.default.fileExists(atPath: localFile.path))
+    }
 }

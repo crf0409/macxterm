@@ -21,7 +21,6 @@ enum ConnectionState: String {
     var selectedFile: String?
     var fileError = ""
     var loadingFiles = false
-    var showHidden = false
     let monitor = ServerMonitorState()
     @ObservationIgnored var service: SSHSessionService?
     @ObservationIgnored var fileService: SFTPService?

@@ -137,7 +137,7 @@ struct ByPyDriveView: View {
         }.padding(18).frame(maxWidth: .infinity).background(dropTarget ? Color.accentColor.opacity(0.14) : Color.accentColor.opacity(0.05), in: .rect(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [6, 4])))
             .padding(.horizontal, 20)
-            .onDrop(of: [UTType.fileURL.identifier, RemoteFileDrag.type], isTargeted: $dropTarget) { providers in
+            .onDrop(of: [UTType.fileURL.identifier, UTType.item.identifier, RemoteFileDrag.type], isTargeted: $dropTarget) { providers in
                 guard drive.authorized, !drive.busy else { return false }
                 for provider in providers {
                     if provider.hasItemConformingToTypeIdentifier(RemoteFileDrag.type) {

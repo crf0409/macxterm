@@ -1,11 +1,59 @@
 import Foundation
+import UniformTypeIdentifiers
 
 public enum RemoteFileOpenAction: Sendable, Equatable {
     case directory, textEditor, documentPreview
+
+    private static let textExtensions: Set<String> = [
+        "txt", "text", "md", "markdown", "rst", "json", "jsonl", "ndjson", "yaml", "yml", "toml",
+        "ini", "cfg", "conf", "config", "properties", "env", "xml", "plist", "svg", "csv", "tsv",
+        "log", "out", "err", "sql", "graphql", "html", "htm", "xhtml", "css", "scss", "sass", "less",
+        "js", "mjs", "cjs", "ts", "tsx", "jsx", "vue", "svelte", "py", "pyi", "sh", "bash", "zsh",
+        "fish", "ksh", "csh", "command", "tool", "bat", "ps1", "c", "h", "cpp", "cxx", "cc", "hpp",
+        "hxx", "m", "mm", "swift", "rs", "go", "java", "kt", "kts", "scala", "groovy", "rb", "php",
+        "pl", "pm", "lua", "r", "jl", "dart", "ex", "exs", "erl", "hs", "clj", "lisp", "scm", "vim",
+        "el", "tex", "bib", "sty", "cls", "cmake", "mk", "mak", "gradle", "dockerfile", "gitignore",
+        "gitattributes", "editorconfig", "slurm", "pbs", "sbatch", "in", "inp", "mdp", "gro", "top",
+        "itp", "xyz", "pdb", "mol2", "cif",
+    ]
+
+    private static let previewExtensions: Set<String> = [
+        // Documents, spreadsheets, presentations, eBooks
+        "pdf", "doc", "docx", "docm", "dot", "dotx", "dotm", "xls", "xlsx", "xlsm", "xlsb", "xlt",
+        "xltx", "ppt", "pptx", "pptm", "pps", "ppsx", "pot", "potx", "pages", "numbers", "key",
+        "rtf", "rtfd", "odt", "ods", "odp", "epub", "mobi", "djvu", "ps", "eps",
+        // Images
+        "png", "jpg", "jpeg", "jpe", "gif", "webp", "bmp", "dib", "tif", "tiff", "heic", "heif",
+        "avif", "ico", "icns", "psd", "ai", "raw", "cr2", "nef", "arw", "dng", "exr", "hdr", "tga",
+        // Audio & Video
+        "mp4", "m4v", "mov", "avi", "mkv", "webm", "wmv", "flv", "mpg", "mpeg", "mp3", "wav", "m4a",
+        "aac", "flac", "ogg", "opus", "wma", "aiff", "mid", "midi",
+        // 3D & CAD
+        "usdz", "usd", "usda", "usdc", "stl", "obj", "dae", "ply", "fbx", "gltf", "glb", "3ds",
+        "step", "stp", "iges", "igs", "dwg", "dxf",
+        // Archives, packages, scientific & binary formats
+        "zip", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "7z", "rar", "dmg", "pkg",
+        "iso", "whl", "jar", "war", "apk", "ipa", "deb", "rpm", "sqlite", "sqlite3", "db", "mdb",
+        "npy", "npz", "pkl", "pickle", "pt", "pth", "ckpt", "safetensors", "onnx", "pb", "tflite",
+        "h5", "hdf5", "nc", "cdf", "parquet", "feather", "arrow", "orc", "avro", "wasm", "o", "a",
+        "so", "dylib", "dll", "exe", "bin", "dat", "trr", "xtc", "dcd", "edr", "tpr", "cpt", "pyc",
+        "pyo", "class", "woff", "woff2", "ttf", "otf",
+    ]
+
     public static func action(for entry: RemoteEntry) -> Self {
         if entry.attributes.isDirectory { return .directory }
         let ext = (entry.name as NSString).pathExtension.lowercased()
-        return ["doc", "docx", "docm", "dot", "dotx", "dotm", "pdf"].contains(ext) ? .documentPreview : .textEditor
+        if ext.isEmpty || textExtensions.contains(ext) { return .textEditor }
+        if previewExtensions.contains(ext) { return .documentPreview }
+        if let utType = UTType(filenameExtension: ext), utType.isDeclared {
+            if (utType.conforms(to: .text) || utType.conforms(to: .sourceCode) || utType.conforms(to: .script))
+                && !utType.conforms(to: .rtf) && !utType.conforms(to: .rtfd)
+            {
+                return .textEditor
+            }
+            return .documentPreview
+        }
+        return .textEditor
     }
 }
 

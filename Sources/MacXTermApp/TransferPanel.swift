@@ -6,12 +6,23 @@ struct TransferPanel: View {
     var body: some View {
         @Bindable var model = model
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 10) {
                 Picker("任务类型", selection: $model.taskSection) {
                     Text("传输 \(model.transfers.count)").tag("transfers")
                     Text("远程编辑 \(model.edits.count)").tag("edits")
                 }.pickerStyle(.segmented).labelsHidden().frame(width: 280)
                 Spacer()
+                if model.taskSection == "transfers" {
+                    Button("清空记录") { model.clearTransfers() }
+                        .controlSize(.small)
+                        .disabled(!model.hasClearableTransfers)
+                        .help("移除所有未在运行或排队的传输记录")
+                } else {
+                    Button("结束全部编辑") { model.stopAllEdits() }
+                        .controlSize(.small)
+                        .disabled(!model.hasStoppableEdits)
+                        .help("结束所有未在回传的远程编辑并保留本地副本")
+                }
                 Button {
                     model.showTransfers = false
                 } label: {

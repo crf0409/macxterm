@@ -60,7 +60,10 @@ import UniformTypeIdentifiers
             transferJournal = try store.load(default: TransferJournal())
             try transferJournal.prepareForRecovery()
             transfers = transferJournal.records.map(\.task)
-            showTransfers = !transfers.isEmpty
+            if let stageRoot = try? StagedUploadStore.defaultRoot() {
+                StagedUploadStore.pruneOrphans(
+                    keeping: Set(transferJournal.records.compactMap(\.stagedRelativePath)), in: stageRoot)
+            }
         } catch {
             transfersWritable = false
             errorMessage = "传输记录未载入，已保留原文件：\(error.localizedDescription)"
@@ -398,10 +401,16 @@ import UniformTypeIdentifiers
         }
     }
     func activateFile(_ entry: RemoteEntry, tab: TerminalSession) {
+        if !entry.attributes.isDirectory, !entry.attributes.isSymbolicLink,
+            entry.attributes.size > RemoteDocumentPreview.maximumBytes
+        {
+            download(entry, host: tab.host)
+            return
+        }
         switch RemoteFileOpenAction.action(for: entry) {
         case .directory: loadDirectory(tab, path: entry.path)
         case .documentPreview: previewFile(entry, host: tab.host)
-        case .textEditor: editFile(entry, host: tab.host)
+        case .textEditor: editFile(entry, host: tab.host, fallbackToPreview: true)
         }
     }
     func previewFile(_ entry: RemoteEntry, host: HostProfile) {
@@ -425,7 +434,9 @@ import UniformTypeIdentifiers
                     .appendingPathComponent("MacXTerm/DocumentPreviews", isDirectory: true)
                 let document = try await RemoteDocumentPreview.stage(entry, using: sftp, root: root)
                 guard !Task.isCancelled, previewGeneration == generation else { document.discard(); return }
-                try previewController.show(document)
+                try previewController.show(document) { [weak self] in
+                    self?.download(entry, host: host)
+                }
             } catch {
                 if !Task.isCancelled && !isShuttingDown { errorMessage = error.localizedDescription }
             }
@@ -448,6 +459,31 @@ import UniformTypeIdentifiers
                     host: tab.host, name: url.lastPathComponent, direction: .upload, localURL: url, remotePath: path,
                     policy: policy)
             } catch { errorMessage = error.localizedDescription }
+        }
+    }
+    func uploadDropped(
+        _ item: PreparedUploadDrop, tab: TerminalSession, policy: CollisionPolicy = .fail, directory: String? = nil
+    ) {
+        switch item {
+        case .bookmarked(let url, let bookmark):
+            do {
+                let path = try RemotePath.join(directory ?? tab.directory, url.lastPathComponent)
+                startTransfer(
+                    host: tab.host, name: url.lastPathComponent, direction: .upload, localURL: url, remotePath: path,
+                    policy: policy, existingBookmark: bookmark)
+            } catch { errorMessage = error.localizedDescription }
+        case .staged(let url, let relativePath):
+            do {
+                let path = try RemotePath.join(directory ?? tab.directory, url.lastPathComponent)
+                startTransfer(
+                    host: tab.host, name: url.lastPathComponent, direction: .upload, localURL: url, remotePath: path,
+                    policy: policy, stagedRelativePath: relativePath)
+            } catch {
+                if let root = try? StagedUploadStore.defaultRoot() {
+                    StagedUploadStore.removeStage(relativePath: relativePath, in: root)
+                }
+                errorMessage = error.localizedDescription
+            }
         }
     }
     func download(_ entry: RemoteEntry, host: HostProfile) {
@@ -479,22 +515,40 @@ import UniformTypeIdentifiers
     }
     private func startTransfer(
         host: HostProfile, name: String, direction: TransferDirection, localURL: URL, remotePath: String,
-        policy: CollisionPolicy, scopeURL: URL? = nil
+        policy: CollisionPolicy, scopeURL: URL? = nil, existingBookmark: Data? = nil, stagedRelativePath: String? = nil
     ) {
         do {
             guard transfersWritable else { throw MacXError.message("传输记录无法安全写入，已保留原文件。") }
             let scope = scopeURL ?? localURL
             let lease = SecurityScopedResource(scope)
             defer { withExtendedLifetime(lease) {} }
-            let bookmark = try BookmarkStore.create(scope, readOnly: direction == .upload)
+            var finalBookmark = Data()
+            var finalStagedPath = stagedRelativePath
+            if finalStagedPath == nil {
+                if let existingBookmark {
+                    finalBookmark = existingBookmark
+                } else if direction == .upload {
+                    do {
+                        finalBookmark = try BookmarkStore.create(scope, readOnly: true)
+                    } catch {
+                        let stageRoot = try StagedUploadStore.defaultRoot()
+                        finalStagedPath = try StagedUploadStore.stageCopy(of: localURL, in: stageRoot).relativePath
+                    }
+                } else {
+                    finalBookmark = try BookmarkStore.create(scope, readOnly: false)
+                }
+            }
             let job = TransferTask(name: name, direction: direction)
             let record = PendingTransfer(
-                task: job, hostID: host.id, remotePath: remotePath, scopeBookmark: bookmark,
+                task: job, hostID: host.id, remotePath: remotePath, scopeBookmark: finalBookmark,
                 destinationName: direction == .download ? localURL.lastPathComponent : nil,
-                replaceExisting: policy == .replace)
+                replaceExisting: policy == .replace, stagedRelativePath: finalStagedPath)
             transferJournal.records.append(record)
             do { try persistTransfers() } catch {
                 transferJournal.records.removeAll { $0.id == job.id }
+                if let finalStagedPath, let root = try? StagedUploadStore.defaultRoot() {
+                    StagedUploadStore.removeStage(relativePath: finalStagedPath, in: root)
+                }
                 throw error
             }
             transfers.append(job)
@@ -526,14 +580,26 @@ import UniformTypeIdentifiers
                 guard let host = configuration.hosts.first(where: { $0.id == record.hostID }) else {
                     throw MacXError.message("对应主机已删除，请重新建立任务。")
                 }
-                let (scope, updated) = try BookmarkStore.resolve(record.scopeBookmark)
-                let lease = SecurityScopedResource(scope)
-                defer { withExtendedLifetime(lease) {} }
-                if let updated, let i = transferJournal.records.firstIndex(where: { $0.id == job.id }) {
-                    transferJournal.records[i].scopeBookmark = updated
-                    try persistTransfers()
+                let localURL: URL
+                let lease: SecurityScopedResource?
+                if let stagedURL = try record.stagedURL(in: try StagedUploadStore.defaultRoot()) {
+                    guard FileManager.default.fileExists(atPath: stagedURL.path) else {
+                        throw MacXError.message("拖入的暂存文件已失效，请重新拖入上传。")
+                    }
+                    localURL = stagedURL
+                    lease = nil
+                } else {
+                    let (scope, updated) = try BookmarkStore.resolve(
+                        record.scopeBookmark, readOnly: record.task.direction == .upload)
+                    let scopedLease = SecurityScopedResource(scope)
+                    lease = scopedLease
+                    if let updated, let i = transferJournal.records.firstIndex(where: { $0.id == job.id }) {
+                        transferJournal.records[i].scopeBookmark = updated
+                        try persistTransfers()
+                    }
+                    localURL = try record.localURL(in: scope)
                 }
-                let localURL = try record.localURL(in: scope)
+                defer { withExtendedLifetime(lease) {} }
                 updateTransfer(job.id, state: .running, detail: "连接中…")
                 let connection = try await authenticated(host)
                 defer { connection.cancel() }
@@ -572,7 +638,11 @@ import UniformTypeIdentifiers
             transfers[i].detail = detail
         }
         if state == .completed {
+            let stagedPath = transferJournal.records.first(where: { $0.id == id })?.stagedRelativePath
             transferJournal.records.removeAll { $0.id == id }
+            if let stagedPath, let root = try? StagedUploadStore.defaultRoot() {
+                StagedUploadStore.removeStage(relativePath: stagedPath, in: root)
+            }
         } else if let i = transferJournal.records.firstIndex(where: { $0.id == id }) {
             transferJournal.records[i].task.state = state
             transferJournal.records[i].task.detail = detail
@@ -585,9 +655,43 @@ import UniformTypeIdentifiers
     }
     func removeTransfer(_ id: UUID) {
         guard transferTasks[id] == nil else { return }
+        let stagedPath = transferJournal.records.first(where: { $0.id == id })?.stagedRelativePath
         transferJournal.records.removeAll { $0.id == id }
         transfers.removeAll { $0.id == id }
+        if let stagedPath, let root = try? StagedUploadStore.defaultRoot() {
+            StagedUploadStore.removeStage(relativePath: stagedPath, in: root)
+        }
         do { try persistTransfers() } catch { errorMessage = error.localizedDescription }
+    }
+    var hasClearableTransfers: Bool {
+        transfers.contains { $0.state != .running && $0.state != .queued && transferTasks[$0.id] == nil }
+    }
+    func clearTransfers() {
+        let activeIDs = Set(transferTasks.keys).union(
+            transfers.filter { $0.state == .running || $0.state == .queued }.map(\.id)
+        )
+        let stagedPaths = transferJournal.records
+            .filter { !activeIDs.contains($0.id) && $0.task.state != .running && $0.task.state != .queued }
+            .compactMap(\.stagedRelativePath)
+        transferJournal.clearInactive(keeping: activeIDs)
+        transfers.removeAll { !activeIDs.contains($0.id) }
+        if !stagedPaths.isEmpty, let root = try? StagedUploadStore.defaultRoot() {
+            for stagedPath in stagedPaths {
+                StagedUploadStore.removeStage(relativePath: stagedPath, in: root)
+            }
+        }
+        do { try persistTransfers() } catch { errorMessage = error.localizedDescription }
+    }
+    var hasStoppableEdits: Bool {
+        edits.contains { $0.state != .running }
+    }
+    func stopAllEdits() {
+        Task {
+            do {
+                let coordinator = try await ensureEditCoordinator()
+                try await coordinator.stopAllIdle()
+            } catch { errorMessage = error.localizedDescription }
+        }
     }
     func retryTransfer(_ id: UUID) {
         guard let i = transferJournal.records.firstIndex(where: { $0.id == id }), transferTasks[id] == nil else {
@@ -617,8 +721,26 @@ import UniformTypeIdentifiers
             guard record.task.direction != .upload || url.lastPathComponent == record.task.name else {
                 throw MacXError.message("请选择原来同名的上传来源。")
             }
-            transferJournal.records[i].scopeBookmark = try BookmarkStore.create(
-                url, readOnly: record.task.direction == .upload)
+            let previousStaged = transferJournal.records[i].stagedRelativePath
+            let lease = SecurityScopedResource(url)
+            defer { withExtendedLifetime(lease) {} }
+            if record.task.direction == .upload {
+                do {
+                    transferJournal.records[i].scopeBookmark = try BookmarkStore.create(url, readOnly: true)
+                    transferJournal.records[i].stagedRelativePath = nil
+                } catch {
+                    let stageRoot = try StagedUploadStore.defaultRoot()
+                    transferJournal.records[i].stagedRelativePath =
+                        try StagedUploadStore.stageCopy(of: url, in: stageRoot).relativePath
+                    transferJournal.records[i].scopeBookmark = Data()
+                }
+            } else {
+                transferJournal.records[i].scopeBookmark = try BookmarkStore.create(url, readOnly: false)
+                transferJournal.records[i].stagedRelativePath = nil
+            }
+            if let previousStaged, let root = try? StagedUploadStore.defaultRoot() {
+                StagedUploadStore.removeStage(relativePath: previousStaged, in: root)
+            }
             try persistTransfers()
             updateTransfer(id, state: .paused, detail: "授权已更新，可以恢复传输")
         } catch { errorMessage = error.localizedDescription }
@@ -696,20 +818,49 @@ import UniformTypeIdentifiers
     func isOpeningFile(_ entry: RemoteEntry, host: HostProfile) -> Bool {
         openingFiles.contains(host.id.uuidString + ":" + entry.path)
     }
-    func editFile(_ entry: RemoteEntry, host: HostProfile) {
+    func editFile(_ entry: RemoteEntry, host: HostProfile, fallbackToPreview: Bool = false) {
+        if fallbackToPreview, entry.attributes.size > UInt64(RemoteEditCoordinator.maximumFileSize) {
+            if entry.attributes.size <= RemoteDocumentPreview.maximumBytes {
+                previewFile(entry, host: host)
+            } else {
+                download(entry, host: host)
+            }
+            return
+        }
         let openingID = host.id.uuidString + ":" + entry.path
         guard openingFiles.insert(openingID).inserted else { return }
         Task {
-            defer { openingFiles.remove(openingID) }
+            var shouldFallbackToPreview = false
+            defer {
+                openingFiles.remove(openingID)
+                if shouldFallbackToPreview {
+                    previewFile(entry, host: host)
+                }
+            }
+            var connection: SSHSessionService?
+            var boundToCoordinator = false
+            defer {
+                if !boundToCoordinator { connection?.cancel() }
+            }
             do {
                 let coordinator = try await ensureEditCoordinator()
-                let connection = try await authenticated(host)
-                let sftp = try await connection.openSFTP()
+                let ssh = try await authenticated(host)
+                connection = ssh
+                let sftp = try await ssh.openSFTP()
                 let url = try await coordinator.open(hostID: host.id, path: entry.path, client: sftp)
+                boundToCoordinator = true
                 try await openEditor(url)
                 taskSection = "edits"
                 showTransfers = true
-            } catch { if (error as? MacXError) != .cancelled { errorMessage = error.localizedDescription } }
+            } catch {
+                if fallbackToPreview, (error as? MacXError) == .nonTextFile,
+                    entry.attributes.size <= RemoteDocumentPreview.maximumBytes
+                {
+                    shouldFallbackToPreview = true
+                } else if (error as? MacXError) != .cancelled {
+                    errorMessage = error.localizedDescription
+                }
+            }
         }
     }
     func editAction(_ record: RemoteEditSession, action: String) {

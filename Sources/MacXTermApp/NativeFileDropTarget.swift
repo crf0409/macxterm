@@ -1,11 +1,12 @@
 import AppKit
+import MacXTermCore
 import SwiftUI
 
 struct NativeFileDropTarget<Content: View>: NSViewRepresentable {
     let content: Content
     let enabled: Bool
     @Binding var isTargeted: Bool
-    let onDrop: ([URL]) -> Void
+    let onDrop: (PreparedUploadDrop) -> Void
     let onError: (any Error) -> Void
 
     func makeNSView(context: Context) -> FileDropContainer<Content> {
@@ -18,7 +19,7 @@ struct NativeFileDropTarget<Content: View>: NSViewRepresentable {
         view.onTargetChanged = { target.wrappedValue = $0 }
         view.onDrop = onDrop
         view.onError = onError
-        view.registerForDraggedTypes([.fileURL])
+        view.registerForDraggedTypes(LocalFileDrop.draggedTypes)
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: FileDropContainer<Content>, context: Context) -> CGSize? {
         guard let width = proposal.width, let height = proposal.height else { return nil }
@@ -30,7 +31,7 @@ struct NativeFileDropTarget<Content: View>: NSViewRepresentable {
     let hosting: NSHostingView<Content>
     var enabled = false
     var onTargetChanged: ((Bool) -> Void)?
-    var onDrop: (([URL]) -> Void)?
+    var onDrop: ((PreparedUploadDrop) -> Void)?
     var onError: ((any Error) -> Void)?
 
     init(rootView: Content) {
@@ -39,7 +40,7 @@ struct NativeFileDropTarget<Content: View>: NSViewRepresentable {
         hosting.sizingOptions = []
         hosting.autoresizingMask = [.width, .height]
         addSubview(hosting)
-        registerForDraggedTypes([.fileURL])
+        registerForDraggedTypes(LocalFileDrop.draggedTypes)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func layout() {
@@ -47,8 +48,7 @@ struct NativeFileDropTarget<Content: View>: NSViewRepresentable {
         hosting.frame = bounds
     }
     private func accepts(_ sender: any NSDraggingInfo) -> Bool {
-        enabled && sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self],
-            options: [.urlReadingFileURLsOnly: true])
+        enabled && LocalFileDrop.canAccept(sender.draggingPasteboard)
     }
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         let accepted = accepts(sender)
@@ -63,12 +63,19 @@ struct NativeFileDropTarget<Content: View>: NSViewRepresentable {
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         onTargetChanged?(false)
         guard accepts(sender) else { return false }
+        let dropHandler = onDrop
+        let errorHandler = onError
         do {
-            let urls = try LocalFileDrop.fileURLs(from: sender.draggingPasteboard)
-            onDrop?(urls)
+            let stageRoot = try StagedUploadStore.defaultRoot()
+            try LocalFileDrop.receiveDrop(
+                from: sender.draggingPasteboard,
+                stageRoot: stageRoot,
+                onPrepared: { item in dropHandler?(item) },
+                onError: { error in errorHandler?(error) }
+            )
             return true
         } catch {
-            onError?(error)
+            errorHandler?(error)
             return false
         }
     }
