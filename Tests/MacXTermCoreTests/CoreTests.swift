@@ -159,6 +159,33 @@ import Testing
         let mode = try FileManager.default.attributesOfItem(atPath: store.url.path)[.posixPermissions] as? Int
         #expect(mode == 0o600)
     }
+    @Test func sortsByNameOrModifiedTimeWithFoldersFirst() throws {
+        func entry(_ name: String, modified: UInt64, directory: Bool = false) -> RemoteEntry {
+            RemoteEntry(path: "/data/" + name, name: name,
+                attributes: .init(size: 1, permissions: directory ? 0o040755 : 0o100644, modified: modified))
+        }
+        let entries = [
+            entry("b.txt", modified: 300), entry("a10.txt", modified: 100), entry("a2.txt", modified: 200),
+            entry("zeta", modified: 50, directory: true), entry("alpha", modified: 400, directory: true),
+            entry("same-b.log", modified: 500), entry("same-a.log", modified: 500),
+        ]
+        let names = { (field: RemoteSortField, ascending: Bool) in
+            RemoteEntry.sorted(entries, by: field, ascending: ascending).map(\.name)
+        }
+        #expect(names(.name, true) == ["alpha", "zeta", "a2.txt", "a10.txt", "b.txt", "same-a.log", "same-b.log"])
+        #expect(names(.name, false) == ["zeta", "alpha", "same-b.log", "same-a.log", "b.txt", "a10.txt", "a2.txt"])
+        #expect(names(.modified, true) == ["zeta", "alpha", "a10.txt", "a2.txt", "b.txt", "same-a.log", "same-b.log"])
+        #expect(names(.modified, false) == ["alpha", "zeta", "same-a.log", "same-b.log", "b.txt", "a2.txt", "a10.txt"])
+
+        let legacy = try JSONDecoder().decode(AppConfiguration.self, from: Data(
+            #"{"version":1,"hosts":[],"tunnels":[],"knownHosts":{},"terminalTheme":"dark","fileSortField":"future"}"#.utf8))
+        #expect(legacy.fileSortField == .name && legacy.fileSortAscending)
+        var saved = AppConfiguration()
+        saved.fileSortField = .modified
+        saved.fileSortAscending = false
+        let restored = try JSONDecoder().decode(AppConfiguration.self, from: JSONEncoder().encode(saved))
+        #expect(restored.fileSortField == .modified && !restored.fileSortAscending)
+    }
     @Test func hiddenDotFilesShowByDefaultAndMigrateOldConfigurations() throws {
         let entries = [
             RemoteEntry(path: "/home/user/.local", name: ".local", attributes: .init(size: 4096, permissions: 0o040755, modified: 0)),

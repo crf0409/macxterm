@@ -129,7 +129,28 @@ public struct RemoteEntry: Identifiable, Hashable, Sendable {
     public static func visibleEntries(_ entries: [RemoteEntry], showHidden: Bool) -> [RemoteEntry] {
         showHidden ? entries : entries.filter { !$0.name.hasPrefix(".") }
     }
+    /// Folders stay above files; ties fall back to name, then path, for a stable order.
+    public static func sorted(_ entries: [RemoteEntry], by field: RemoteSortField, ascending: Bool) -> [RemoteEntry] {
+        entries.sorted { a, b in
+            if a.attributes.isDirectory != b.attributes.isDirectory { return a.attributes.isDirectory }
+            let nameOrder = a.name.localizedStandardCompare(b.name)
+            switch field {
+            case .name:
+                if nameOrder != .orderedSame {
+                    return ascending ? nameOrder == .orderedAscending : nameOrder == .orderedDescending
+                }
+            case .modified:
+                if a.attributes.modified != b.attributes.modified {
+                    return ascending
+                        ? a.attributes.modified < b.attributes.modified : a.attributes.modified > b.attributes.modified
+                }
+                if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+            }
+            return a.path < b.path
+        }
+    }
 }
+public enum RemoteSortField: String, Codable, CaseIterable, Sendable { case name, modified }
 public enum RemotePath {
     public static func join(_ directory: String, _ name: String) throws -> String {
         guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\0") else {
@@ -172,10 +193,13 @@ public struct AppConfiguration: Codable, Sendable {
     public var downloadDirectoryBookmark: Data?
     public var terminalTheme = "dark"
     public var showHiddenFiles = true
+    public var fileSortField: RemoteSortField = .name
+    public var fileSortAscending = true
     public init() {}
     private enum CodingKeys: String, CodingKey {
         case version, hosts, tunnels, knownHosts, editDirectoryBookmark, editorBookmark,
-            editorDisplayName, downloadDirectoryBookmark, terminalTheme, showHiddenFiles
+            editorDisplayName, downloadDirectoryBookmark, terminalTheme, showHiddenFiles,
+            fileSortField, fileSortAscending
     }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -189,6 +213,9 @@ public struct AppConfiguration: Codable, Sendable {
         downloadDirectoryBookmark = try c.decodeIfPresent(Data.self, forKey: .downloadDirectoryBookmark)
         terminalTheme = try c.decode(String.self, forKey: .terminalTheme)
         showHiddenFiles = try c.decodeIfPresent(Bool.self, forKey: .showHiddenFiles) ?? true
+        // An unknown sort value must not block loading hosts and credentials.
+        fileSortField = (try? c.decodeIfPresent(RemoteSortField.self, forKey: .fileSortField)) ?? .name
+        fileSortAscending = try c.decodeIfPresent(Bool.self, forKey: .fileSortAscending) ?? true
     }
 }
 public enum TransferDirection: String, Codable, Sendable { case upload, download, edit }

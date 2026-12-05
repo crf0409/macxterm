@@ -64,8 +64,14 @@ struct FileBrowserView: View {
                     Button("重试") { model.loadDirectory(tab) }
                 }.padding(12).foregroundStyle(.secondary)
             }
+            HStack {
+                sortButton("名称", field: .name)
+                Spacer()
+                sortButton("修改时间", field: .modified)
+            }.font(.system(size: 11)).padding(.horizontal, 14).padding(.vertical, 5)
+                .background(.quaternary.opacity(0.3))
             List(selection: $tab.selectedFile) {
-                ForEach(RemoteEntry.visibleEntries(tab.entries, showHidden: model.configuration.showHiddenFiles)) { entry in
+                ForEach(displayedEntries) { entry in
                     HStack(spacing: 9) {
                         Image(
                             systemName: entry.attributes.isSymbolicLink
@@ -127,6 +133,38 @@ struct FileBrowserView: View {
                     false)
             }
         }
+    }
+    private var displayedEntries: [RemoteEntry] {
+        RemoteEntry.sorted(
+            RemoteEntry.visibleEntries(tab.entries, showHidden: model.configuration.showHiddenFiles),
+            by: model.configuration.fileSortField, ascending: model.configuration.fileSortAscending)
+    }
+    /// Clicking the active column flips the order; another column starts with A→Z or newest first.
+    private func sortButton(_ title: LocalizedStringKey, field: RemoteSortField) -> some View {
+        let active = model.configuration.fileSortField == field
+        let ascending = model.configuration.fileSortAscending
+        let current = field == .name ? (ascending ? "A → Z" : "Z → A") : (ascending ? "最早在前" : "最新在前")
+        return Button {
+            if active {
+                model.configuration.fileSortAscending.toggle()
+            } else {
+                model.configuration.fileSortField = field
+                model.configuration.fileSortAscending = field == .name
+            }
+            model.saveConfiguration()
+        } label: {
+            HStack(spacing: 3) {
+                Text(title)
+                if active {
+                    Image(systemName: ascending ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .bold))
+                }
+            }.fontWeight(active ? .semibold : .regular)
+                .foregroundStyle(active ? Color.primary : Color.secondary)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .help(active ? "当前：\(current)，点击切换升序或降序" : "按此列排序")
+            .accessibilityLabel(Text(title))
+            .accessibilityValue(active ? current : "")
     }
     private func acceptUploadDrop(_ item: PreparedUploadDrop) {
         guard tab.fileService != nil else {
