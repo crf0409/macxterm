@@ -45,11 +45,12 @@ struct ServerMonitorView: View {
                                 detail: "\(bytes(metrics.sample.memoryUsed)) / \(bytes(metrics.sample.memoryTotal))",
                                 fraction: metrics.sample.memoryPercent / 100, color: .teal)
                             metricCard(
-                                title: "交换空间", symbol: "arrow.left.arrow.right",
+                                title: metrics.sample.platform == .windows ? "页面文件" : "交换空间", symbol: "arrow.left.arrow.right",
                                 value: metrics.sample.swapTotal > 0
                                     ? bytes(max(0, metrics.sample.swapTotal - metrics.sample.swapFree)) : "未启用",
                                 detail: metrics.sample.swapTotal > 0
-                                    ? "共 " + bytes(metrics.sample.swapTotal) : "服务器未配置 Swap",
+                                    ? "共 " + bytes(metrics.sample.swapTotal)
+                                    : metrics.sample.platform == .windows ? "未配置页面文件" : "服务器未配置 Swap",
                                 fraction: metrics.sample.swapTotal > 0
                                     ? max(0, 1 - metrics.sample.swapFree / metrics.sample.swapTotal) : 0, color: .purple
                             )
@@ -85,12 +86,14 @@ struct ServerMonitorView: View {
                                     AxisValueLabel { if let percent = value.as(Int.self) { Text("\(percent)%") } }
                                 }
                             }.frame(height: 115)
-                            HStack {
-                                Text("系统负载（1 / 5 / 15 分钟）")
-                                Spacer()
-                                Text(metrics.sample.load.map { String(format: "%.2f", $0) }.joined(separator: "  /  "))
-                                    .monospacedDigit()
-                            }.font(.callout)
+                            if !metrics.sample.load.isEmpty {
+                                HStack {
+                                    Text("系统负载（1 / 5 / 15 分钟）")
+                                    Spacer()
+                                    Text(metrics.sample.load.map { String(format: "%.2f", $0) }.joined(separator: "  /  "))
+                                        .monospacedDigit()
+                                }.font(.callout)
+                            }
                         }.padding(16).background(.background, in: .rect(cornerRadius: 12))
                         VStack(alignment: .leading, spacing: 12) {
                             Label("磁盘空间", systemImage: "internaldrive").font(.headline)
@@ -138,14 +141,22 @@ struct ServerMonitorView: View {
             } else {
                 Spacer()
                 ContentUnavailableView(
-                    "状态暂不可用", systemImage: "gauge.with.dots.needle.0percent", description: Text("服务器状态面板支持 Linux 主机。"))
+                    "状态暂不可用", systemImage: "gauge.with.dots.needle.0percent", description: Text("服务器状态面板支持 Linux 与 Windows（PowerShell）主机。"))
                 Spacer()
             }
             Divider()
             HStack {
                 Circle().fill(!failure.isEmpty ? Color.orange : paused ? Color.secondary : Color.green).frame(
                     width: 6, height: 6)
-                Text(!failure.isEmpty ? failure : paused ? "已暂停，显示最近一次采样" : "CPU / 内存 / 网络每秒刷新 · 磁盘每 30 秒 · 与底栏共享采样")
+                Text(
+                    !failure.isEmpty
+                        ? failure
+                        : paused
+                            ? "已暂停，显示最近一次采样"
+                            : metrics?.sample.platform == .windows
+                                ? "Windows 主机每 3 秒刷新 CPU / 内存 / 磁盘 / 网络 · 与底栏共享采样"
+                                : "CPU / 内存 / 网络每秒刷新 · 磁盘每 30 秒 · 与底栏共享采样"
+                )
                     .lineLimit(3).textSelection(.enabled)
                 Spacer()
                 if !failure.isEmpty { Button("重试") { monitor.retry() } }

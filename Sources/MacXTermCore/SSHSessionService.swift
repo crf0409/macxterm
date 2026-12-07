@@ -1,6 +1,16 @@
 import Foundation
 import SSHBridge
 
+public enum RemoteText {
+    /// Windows consoles reply in the OEM code page (GBK on Chinese systems) rather than UTF-8.
+    public static func decode(_ data: Data) -> String {
+        if let text = String(data: data, encoding: .utf8) { return text }
+        let gb18030 = String.Encoding(
+            rawValue: CFStringConvertEncodingToNSStringEncoding(
+                CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        return String(data: data, encoding: gb18030) ?? String(decoding: data, as: UTF8.self)
+    }
+}
 // All libssh2 handles belong to this queue. Only its cancellation flag is shared.
 final class SSHWorker: @unchecked Sendable {
     let handle: OpaquePointer
@@ -153,7 +163,7 @@ public final class SSHSessionService: Sendable {
                 }
                 if done {
                     guard exitCode == 0 else {
-                        throw MacXError.message("远端命令未成功完成：\(String(decoding:result.suffix(2048),as:UTF8.self))")
+                        throw MacXError.message("远端命令未成功完成：\(RemoteText.decode(Data(result.suffix(2048))).trimmingCharacters(in: .whitespacesAndNewlines))")
                     }
                     break
                 }

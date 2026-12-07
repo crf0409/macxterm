@@ -1321,6 +1321,17 @@
         }
       }
     },
+    "服务器状态面板支持 Linux 与 Windows（PowerShell）主机。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务器状态面板支持 Linux 与 Windows（PowerShell）主机。"
+          }
+        }
+      }
+    },
     "服务器状态面板支持 Linux 主机。": {
       "extractionState": "manual",
       "localizations": {

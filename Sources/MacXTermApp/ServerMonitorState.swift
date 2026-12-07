@@ -79,7 +79,7 @@ import Observation
                     previous = sample
                     failures = 0
                     error = await sampler.diskWarning
-                    try await Task.sleep(until: start.advanced(by: .seconds(1)), clock: .continuous)
+                    try await Task.sleep(until: start.advanced(by: await sampler.refreshInterval), clock: .continuous)
                 } catch {
                     try Task.checkCancellation()
                     guard generation == token else { return }
@@ -87,7 +87,9 @@ import Observation
                     previous = nil
                     segment += 1
                     failures += 1
-                    if self.error.contains("requires Linux") || self.error.contains("Linux /proc") { break }
+                    if error is UnsupportedServerPlatform || self.error.contains("requires Linux")
+                        || self.error.contains("Linux /proc")
+                    { break }
                     try await Task.sleep(for: .seconds(min(60, pow(2, Double(min(6, failures))))))
                 }
             }

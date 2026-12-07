@@ -36,6 +36,7 @@ public struct ServerSample: Sendable {
     public let disks: [DiskUsage]
     public let network: [String: NetworkCounter]
     public let defaultInterface: String?
+    public var platform: ServerPlatform = .linux
     public var memoryUsed: Double { max(0, memoryTotal - memoryAvailable) }
     public var memoryPercent: Double { memoryTotal > 0 ? memoryUsed / memoryTotal * 100 : 0 }
 }
@@ -71,6 +72,96 @@ public struct ServerMetrics: Identifiable, Sendable {
 }
 
 public enum ServerMonitor {
+    /// Windows OpenSSH runs exec requests through cmd.exe or PowerShell, never `sh`. The script is
+    /// passed as -EncodedCommand so neither shell re-parses its quotes or `$` variables.
+    private static let windowsProbe = #"""
+        $ProgressPreference = 'SilentlyContinue'
+        [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+        function Q($Class, $Filter) {
+          try {
+            if ($Filter) { Get-CimInstance -ClassName $Class -Filter $Filter -ErrorAction Stop }
+            else { Get-CimInstance -ClassName $Class -ErrorAction Stop }
+          } catch { }
+        }
+        $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+        $cpus = @(Q Win32_PerfRawData_PerfOS_Processor | Where-Object { $_.Name -ne '_Total' })
+        $idle = [double]0
+        foreach ($c in $cpus) { $idle += [double]$c.PercentIdleTime }
+        $stamp = [double]0
+        if ($cpus.Count -gt 0) { $stamp = [double]$cpus[0].Timestamp_Sys100NS }
+        $model = ''
+        $proc = @(Q Win32_Processor)
+        if ($proc.Count -gt 0) { $model = ([string]$proc[0].Name).Trim() }
+        $pageTotal = [double]0
+        $pageUsed = [double]0
+        foreach ($p in @(Q Win32_PageFileUsage)) { $pageTotal += [double]$p.AllocatedBaseSize; $pageUsed += [double]$p.CurrentUsage }
+        $disks = @(Q Win32_LogicalDisk 'DriveType=3' | ForEach-Object {
+          [pscustomobject]@{ device = [string]$_.VolumeName; mount = [string]$_.DeviceID + '\'; total = [double]$_.Size; free = [double]$_.FreeSpace }
+        })
+        $net = @(Q Win32_PerfRawData_Tcpip_NetworkInterface | ForEach-Object {
+          [pscustomobject]@{ name = [string]$_.Name; received = [double]$_.BytesReceivedPersec; sent = [double]$_.BytesSentPersec }
+        })
+        $result = [pscustomobject]@{
+          hostname = [string]$env:COMPUTERNAME
+          kernel = ([string]$os.Caption + ' ' + [string]$os.Version).Trim()
+          cpuModel = $model
+          cores = [int][Environment]::ProcessorCount
+          cpuTotal = $stamp * $cpus.Count
+          cpuIdle = $idle
+          uptime = ((Get-Date) - $os.LastBootUpTime).TotalSeconds
+          memoryTotal = [double]$os.TotalVisibleMemorySize * 1024
+          memoryAvailable = [double]$os.FreePhysicalMemory * 1024
+          swapTotal = $pageTotal * 1048576
+          swapFree = [Math]::Max([double]0, $pageTotal - $pageUsed) * 1048576
+          disks = $disks
+          network = $net
+        }
+        Write-Output '__MXT_WINDOWS__'
+        $result | ConvertTo-Json -Compress -Depth 4
+        """#
+    public static var windowsCommand: String {
+        "powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand "
+            + windowsProbe.data(using: .utf16LittleEndian)!.base64EncodedString()
+    }
+    /// Per-processor idle ticks and the shared 100 ns timestamp map onto the Linux total/idle model.
+    public static func parseWindows(_ text: String, date: Date = Date()) throws -> ServerSample {
+        guard let marker = text.range(of: "__MXT_WINDOWS__"),
+            let start = text[marker.upperBound...].firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end
+        else { throw MacXError.message("无法读取 Windows 服务器状态。") }
+        let probe = try JSONDecoder().decode(WindowsProbe.self, from: Data(text[start...end].utf8))
+        guard let total = probe.memoryTotal, total > 0, total.isFinite,
+            let cpuTotal = probe.cpuTotal, cpuTotal.isFinite, cpuTotal >= 0,
+            let cpuIdle = probe.cpuIdle, cpuIdle.isFinite, cpuIdle >= 0,
+            let uptime = probe.uptime, uptime.isFinite, uptime >= 0
+        else { throw MacXError.message("Windows 服务器返回了无效的系统状态。") }
+        let disks = (probe.disks?.items ?? []).compactMap { disk -> DiskUsage? in
+            guard let size = disk.total, size > 0, size.isFinite, let free = disk.free, free.isFinite, free >= 0 else {
+                return nil
+            }
+            let used = max(0, size - free)
+            let mount = disk.mount ?? ""
+            return DiskUsage(
+                device: (disk.device ?? "").isEmpty ? mount : disk.device!, mount: mount, total: size, used: used,
+                available: min(size, free), usedPercent: used / size * 100)
+        }
+        var network = [String: NetworkCounter]()
+        for item in probe.network?.items ?? [] {
+            guard let name = item.name, !name.isEmpty, let received = item.received, let sent = item.sent,
+                received.isFinite, sent.isFinite, received >= 0, sent >= 0
+            else { continue }
+            network[name] = NetworkCounter(received: received, sent: sent)
+        }
+        // Windows has no default-route table here; the busiest adapter is the useful one for the status bar.
+        let defaultInterface = network.max { $0.value.received + $0.value.sent < $1.value.received + $1.value.sent }?.key
+        let swapTotal = max(0, probe.swapTotal ?? 0)
+        return ServerSample(
+            date: date, hostname: probe.hostname ?? "", kernel: probe.kernel ?? "Windows",
+            cpuModel: probe.cpuModel ?? "", cores: max(1, probe.cores ?? 1), cpuTotal: cpuTotal, cpuIdle: cpuIdle,
+            uptime: uptime, load: [], memoryTotal: total,
+            memoryAvailable: min(total, max(0, probe.memoryAvailable ?? 0)), swapTotal: swapTotal,
+            swapFree: min(swapTotal, max(0, probe.swapFree ?? 0)), disks: disks, network: network,
+            defaultInterface: defaultInterface, platform: .windows)
+    }
     // Fast probes use POSIX shell builtins only; static facts and df run separately.
     // There is no installed agent and no command touches the interactive shell.
     private static let metadataProbe = #"""
@@ -194,18 +285,73 @@ public enum ServerMonitor {
     }
 }
 
+public enum ServerPlatform: String, Sendable { case linux, windows }
+public struct UnsupportedServerPlatform: LocalizedError, Sendable {
+    public let detail: String
+    public var errorDescription: String? {
+        "服务器状态面板支持 Linux 与 Windows（PowerShell）主机，当前主机无法读取：" + detail
+    }
+}
+private struct WindowsProbe: Decodable {
+    struct Disk: Decodable { let device: String?; let mount: String?; let total: Double?; let free: Double? }
+    struct Interface: Decodable { let name: String?; let received: Double?; let sent: Double? }
+    let hostname: String?, kernel: String?, cpuModel: String?, cores: Int?
+    let cpuTotal: Double?, cpuIdle: Double?, uptime: Double?
+    let memoryTotal: Double?, memoryAvailable: Double?, swapTotal: Double?, swapFree: Double?
+    let disks: FlexibleList<Disk>?, network: FlexibleList<Interface>?
+}
+/// Windows PowerShell 5.1 can serialize an array as one object or as {"value": [...], "Count": n}.
+private struct FlexibleList<Element: Decodable>: Decodable {
+    let items: [Element]
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let list = try? container.decode([Element].self) {
+            items = list
+        } else if let wrapped = try? container.decode(ValueWrapper<Element>.self) {
+            items = wrapped.value
+        } else {
+            items = [try container.decode(Element.self)]
+        }
+    }
+}
+private struct ValueWrapper<Element: Decodable>: Decodable { let value: [Element] }
+
 /// One cache per observed SSH session. Disk probes are rate-limited independently.
 public actor ServerSampler {
     private var metadata: String?
     private var disks = ""
     private var diskReadAt = Date.distantPast
     public private(set) var diskWarning = ""
+    public private(set) var platform: ServerPlatform?
+    /// Each Windows sample starts PowerShell, so it runs less often to stay light on the host.
+    public var refreshInterval: Duration { platform == .windows ? .seconds(3) : .seconds(1) }
     public init() {}
     public func sample(using session: SSHSessionService) async throws -> ServerSample {
-        if metadata == nil {
-            metadata = String(
-                decoding: try await session.execute(ServerMonitor.metadataCommand, maximumBytes: 16384), as: UTF8.self)
+        if platform == nil {
+            do {
+                metadata = RemoteText.decode(
+                    try await session.execute(ServerMonitor.metadataCommand, maximumBytes: 16384))
+                platform = .linux
+            } catch let linuxError {
+                try Task.checkCancellation()
+                let linuxFailure = linuxError.localizedDescription
+                if linuxFailure.contains("requires Linux") { throw UnsupportedServerPlatform(detail: linuxFailure) }
+                do {
+                    let sample = try await windowsSample(using: session)
+                    platform = .windows
+                    return sample
+                } catch {
+                    try Task.checkCancellation()
+                    // Both commands ran and failed: neither a POSIX shell nor PowerShell can report status.
+                    let ran = { (text: String) in text.contains("远端命令未成功完成") }
+                    if ran(linuxFailure) && ran(error.localizedDescription) {
+                        throw UnsupportedServerPlatform(detail: error.localizedDescription)
+                    }
+                    throw linuxError
+                }
+            }
         }
+        if platform == .windows { return try await windowsSample(using: session) }
         if Date().timeIntervalSince(diskReadAt) >= 30 {
             diskReadAt = Date()
             do {
@@ -221,5 +367,10 @@ public actor ServerSampler {
         let fast = String(
             decoding: try await session.execute(ServerMonitor.fastCommand, maximumBytes: 256 * 1024), as: UTF8.self)
         return try ServerMonitor.parse((metadata ?? "") + "\n" + fast + "\n" + disks)
+    }
+    private func windowsSample(using session: SSHSessionService) async throws -> ServerSample {
+        let output = try await session.execute(
+            ServerMonitor.windowsCommand, maximumBytes: 256 * 1024, timeout: .seconds(20))
+        return try ServerMonitor.parseWindows(RemoteText.decode(output))
     }
 }

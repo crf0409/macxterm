@@ -61,6 +61,39 @@ import Testing
         #expect(throws: MacXError.self) { try ServerMonitor.parse("unexpected output") }
         #expect(throws: MacXError.self) { try ServerMonitor.parse(sample(cpu: "nan 0 0 0")) }
     }
+    @Test func windowsProbeParsesPowerShellJSONAndComputesRates() throws {
+        func output(_ stamp: Int, _ idle: Int, _ uptime: Int, _ received: Int) -> String {
+            #"""
+            #< CLIXML
+            __MXT_WINDOWS__
+            {"hostname":"WIN-办公","kernel":"Microsoft Windows 11 专业版 10.0.22631","cpuModel":"Intel(R) Core(TM) i7","cores":8,"cpuTotal":\#(stamp),"cpuIdle":\#(idle),"uptime":\#(uptime),"memoryTotal":17179869184,"memoryAvailable":4294967296,"swapTotal":2147483648,"swapFree":1073741824,"disks":{"value":[{"device":"系统","mount":"C:\\","total":500000000000,"free":125000000000}],"Count":1},"network":[{"name":"Intel[R] Ethernet","received":\#(received),"sent":1000},{"name":"Hyper-V Virtual","received":10,"sent":10}]}
+            """#
+        }
+        let first = try ServerMonitor.parseWindows(output(1_000_000, 600_000, 100, 5000))
+        let second = try ServerMonitor.parseWindows(output(2_000_000, 1_400_000, 103, 8000))
+        #expect(first.platform == .windows && first.load.isEmpty)
+        #expect(first.kernel == "Microsoft Windows 11 专业版 10.0.22631" && first.cores == 8)
+        #expect(first.disks.first?.mount == "C:\\" && first.disks.first?.usedPercent == 75)
+        #expect(first.memoryPercent == 75 && first.swapFree == 1073741824)
+        #expect(first.defaultInterface == "Intel[R] Ethernet")
+        let metrics = ServerMetrics(sample: second, previous: first)
+        #expect(abs((metrics.cpuPercent ?? -1) - 20) < 0.001)
+        #expect(metrics.interfaces.first { $0.name == "Intel[R] Ethernet" }?.received == 1000)
+        #expect(throws: MacXError.self) { try ServerMonitor.parseWindows("'exec' 不是内部或外部命令") }
+
+        let command = ServerMonitor.windowsCommand
+        #expect(command.hasPrefix("powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand "))
+        #expect(command.count < 8000)
+        let script = Data(base64Encoded: String(command.split(separator: " ").last!))
+            .flatMap { String(data: $0, encoding: .utf16LittleEndian) }
+        #expect(script?.contains("__MXT_WINDOWS__") == true)
+
+        let gb18030 = String.Encoding(
+            rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        let message = "'exec' 不是内部或外部命令，也不是可运行的程序\r\n或批处理文件。"
+        #expect(RemoteText.decode(message.data(using: gb18030)!) == message)
+        #expect(RemoteText.decode(Data("中文 UTF-8".utf8)) == "中文 UTF-8")
+    }
     @Test func recoveryPausesInsteadOfStartingConnections() throws {
         var job = TransferTask(name: "test.txt", direction: .upload)
         job.state = .running
