@@ -10,7 +10,7 @@ struct IntegrationTests {
             fileURLWithPath: ProcessInfo.processInfo.environment["MACXTERM_FIXTURE"] ?? FileManager.default
                 .currentDirectoryPath + "/.build/integration")
     }
-    private func connected(keyName: String = "client_key", secret: String = "") async throws -> SSHSessionService {
+    private func connected(keyName: String = "client_key", secret: String = "", fromMemory: Bool = false) async throws -> SSHSessionService {
         var host = HostProfile()
         host.hostname = "127.0.0.1"
         host.port = Int(ProcessInfo.processInfo.environment["MACXTERM_SSH_PORT"] ?? "22337")!
@@ -21,8 +21,11 @@ struct IntegrationTests {
         let publicText = try String(contentsOf: fixture.appendingPathComponent("host_key.pub"), encoding: .utf8)
         let expected = try #require(Data(base64Encoded: String(publicText.split(separator: " ")[1])))
         #expect(identity.key == expected)
+        let keyURL = fixture.appendingPathComponent(keyName)
         try await service.authenticate(
-            host: host, credentials: .init(secret: secret, keyURL: fixture.appendingPathComponent(keyName)))
+            host: host,
+            credentials: fromMemory
+                ? .init(secret: secret, keyData: try Data(contentsOf: keyURL)) : .init(secret: secret, keyURL: keyURL))
         return service
     }
     private func remoteRoot() throws -> URL {
@@ -280,6 +283,19 @@ struct IntegrationTests {
     @Test func rejectsWrongKeyPassphrase() async throws {
         await #expect(throws: MacXError.self) {
             _ = try await connected(keyName: "encrypted_key", secret: "incorrect-fixture-passphrase")
+        }
+        await #expect(throws: MacXError.self) {
+            _ = try await connected(keyName: "encrypted_key", secret: "incorrect-fixture-passphrase", fromMemory: true)
+        }
+    }
+    @Test func keychainStoredKeysAuthenticateFromMemory() async throws {
+        for (name, secret) in [
+            ("client_key", ""), ("rsa_key", ""), ("encrypted_key", "fixture-passphrase"), ("pem_key", ""),
+            ("encrypted_rsa_key", "fixture-passphrase"), ("encrypted_pem_key", "fixture-passphrase"),
+        ] {
+            try PrivateKeyMaterial.validate(Data(contentsOf: fixture.appendingPathComponent(name)))
+            let connection = try await connected(keyName: name, secret: secret, fromMemory: true)
+            connection.cancel()
         }
     }
     @Test(arguments: [TunnelKind.local, TunnelKind.remote, TunnelKind.socks5])

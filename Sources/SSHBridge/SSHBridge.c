@@ -79,6 +79,7 @@ int mx_connect(MXSSH *s,const char *host,int port) {
 const void *mx_hostkey(MXSSH *s,size_t *length,int *type) { return libssh2_session_hostkey(s->session,length,type); }
 int mx_auth_password(MXSSH *s,const char *user,const char *password) { RETRY_INT(libssh2_userauth_password(s->session,user,password),"密码认证失败"); }
 int mx_auth_key(MXSSH *s,const char *user,const char *path,const char *passphrase) { RETRY_INT(libssh2_userauth_publickey_fromfile(s->session,user,NULL,path,passphrase),"密钥认证失败（检查格式与口令）"); }
+int mx_auth_key_memory(MXSSH *s,const char *user,const char *key,size_t keylen,const char *passphrase) { RETRY_INT(libssh2_userauth_publickey_frommemory(s->session,user,strlen(user),NULL,0,key,keylen,passphrase),"密钥认证失败（检查格式与口令）"); }
 static LIBSSH2_CHANNEL *open_session(MXSSH *s) {
     begin(s); LIBSSH2_CHANNEL *c;
     while(!(c=libssh2_channel_open_session(s->session))) {

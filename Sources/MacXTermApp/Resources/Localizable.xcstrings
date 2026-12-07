@@ -1805,6 +1805,17 @@
         }
       }
     },
+    "私钥与口令保存在系统钥匙串": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "私钥与口令保存在系统钥匙串"
+          }
+        }
+      }
+    },
     "私钥口令": {
       "extractionState": "manual",
       "localizations": {

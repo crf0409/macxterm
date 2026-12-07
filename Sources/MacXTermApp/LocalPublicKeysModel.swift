@@ -96,9 +96,7 @@ import UniformTypeIdentifiers
     private func panel() -> NSOpenPanel {
         let panel = NSOpenPanel()
         panel.showsHiddenFiles = true
-        let home = NSHomeDirectoryForUser(NSUserName()) ?? NSHomeDirectory()
-        panel.directoryURL = URL(fileURLWithPath: home, isDirectory: true).appendingPathComponent(
-            ".ssh", isDirectory: true)
+        panel.directoryURL = UserDirectories.ssh
         return panel
     }
     private func save(_ urls: [URL], directory: Bool) {

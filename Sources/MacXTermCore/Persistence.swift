@@ -27,6 +27,9 @@ public struct JSONStore<Value: Codable & Sendable>: Sendable {
 public enum CredentialStore {
     private static var service: String { (Bundle.main.bundleIdentifier ?? "app.macxterm.MacXTerm") + ".credentials" }
     public static func read(_ id: String) throws -> String? {
+        try readData(id).flatMap { String(data: $0, encoding: .utf8) }
+    }
+    public static func readData(_ id: String) throws -> Data? {
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
             kSecAttrAccount as String: id, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne,
@@ -35,9 +38,12 @@ public enum CredentialStore {
         let code = SecItemCopyMatching(q as CFDictionary, &result)
         if code == errSecItemNotFound { return nil }
         guard code == errSecSuccess else { throw MacXError.message("无法读取钥匙串：\(code)") }
-        return (result as? Data).flatMap { String(data: $0, encoding: .utf8) }
+        return result as? Data
     }
     public static func save(_ value: String?, id: String) throws {
+        try saveData(value.map { Data($0.utf8) }, id: id)
+    }
+    public static func saveData(_ value: Data?, id: String) throws {
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
             kSecAttrAccount as String: id,
@@ -47,7 +53,7 @@ public enum CredentialStore {
             if r != errSecSuccess && r != errSecItemNotFound { throw MacXError.message("无法删除钥匙串项目：\(r)") }
             return
         }
-        let values: [String: Any] = [kSecValueData as String: Data(value.utf8)]
+        let values: [String: Any] = [kSecValueData as String: value]
         var status = SecItemUpdate(q as CFDictionary, values as CFDictionary)
         if status == errSecItemNotFound {
             status = SecItemAdd(q.merging(values) { _, new in new } as CFDictionary, nil)
@@ -79,6 +85,16 @@ public final class SecurityScopedResource: @unchecked Sendable {
         started = url.startAccessingSecurityScopedResource()
     }
     deinit { if started { url.stopAccessingSecurityScopedResource() } }
+}
+public enum UserDirectories {
+    /// The account's real home folder. Inside App Sandbox, NSHomeDirectory() points to the container.
+    public static var home: URL {
+        if let entry = getpwuid(getuid()), let directory = entry.pointee.pw_dir {
+            return URL(fileURLWithPath: String(cString: directory), isDirectory: true)
+        }
+        return URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+    }
+    public static var ssh: URL { home.appendingPathComponent(".ssh", isDirectory: true) }
 }
 public enum StagedUploadStore {
     public static func defaultRoot() throws -> URL {

@@ -10,6 +10,7 @@ struct HostEditor: View {
     @State private var error = ""
     @State private var originalCredentialID: String?
     @State private var connectAfterSave = true
+    @State private var pendingKeyData: Data?
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -47,12 +48,17 @@ struct HostEditor: View {
                     }.pickerStyle(.segmented)
                     if host.authentication == .privateKey {
                         LabeledContent("私钥文件") {
-                            Text(host.keyDisplayName ?? "尚未选择").foregroundStyle(.secondary).lineLimit(1)
+                            Text(keyStatus).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                             Button("选择…", action: chooseKey)
                         }
                         SecureField("私钥口令", text: $secret, prompt: Text("未加密私钥可留空"))
                         Text("支持 OpenSSH RSA / Ed25519 与 RSA PEM 格式。").font(.caption).foregroundStyle(.secondary)
-                        Toggle("保存在系统钥匙串", isOn: $host.rememberCredential)
+                        Toggle("私钥与口令保存在系统钥匙串", isOn: $host.rememberCredential)
+                        Text(
+                            host.rememberCredential
+                                ? "私钥内容和口令保存在系统钥匙串，之后连接不再依赖原文件位置；关闭后会从钥匙串删除。"
+                                : "开启后会把私钥内容和口令保存到系统钥匙串，私钥文件移动或删除后仍可连接。"
+                        ).font(.caption).foregroundStyle(.secondary)
                     } else {
                         SecureField("密码", text: $secret, prompt: Text("留空则使用已保存的密码或连接时输入"))
                         Text("首次连接成功后，密码会自动保存在系统钥匙串。").font(.caption).foregroundStyle(.secondary)
@@ -86,17 +92,29 @@ struct HostEditor: View {
                 }
             }
     }
+    private var keyStatus: String {
+        guard let name = host.keyDisplayName else { return host.keyInKeychain ? "已存入钥匙串" : "尚未选择" }
+        return pendingKeyData == nil && host.keyInKeychain ? "\(name) · 已存入钥匙串" : name
+    }
     private func chooseKey() {
         let panel = NSOpenPanel()
         panel.showsHiddenFiles = true
         panel.canChooseDirectories = false
+        panel.directoryURL = model.privateKeyPanelDirectory
         panel.prompt = "选择私钥"
+        panel.message = "选择不带 .pub 后缀的私钥文件，例如 id_ed25519。"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
+            let lease = SecurityScopedResource(url)
+            defer { withExtendedLifetime(lease) {} }
+            let material = try PrivateKeyMaterial.load(url)
             let bookmark = try BookmarkStore.create(url, readOnly: true)
             if host.keyBookmark != bookmark { secret = "" }
             host.keyBookmark = bookmark
             host.keyDisplayName = url.lastPathComponent
+            pendingKeyData = material
+            error = ""
+            model.rememberPrivateKeyDirectory(url)
         } catch { self.error = error.localizedDescription }
     }
     private func save() {
@@ -107,8 +125,8 @@ struct HostEditor: View {
             let enteredSecret =
                 secret.isEmpty && (host.authentication == .password || originalCredentialID == host.credentialID)
                 ? nil : secret
-            try model.saveHost(host, secret: enteredSecret)
-            if connectAfterSave { model.connect(host) }
+            let saved = try model.saveHost(host, secret: enteredSecret, privateKey: pendingKeyData)
+            if connectAfterSave { model.connect(saved) }
             dismiss()
         } catch { self.error = error.localizedDescription }
     }

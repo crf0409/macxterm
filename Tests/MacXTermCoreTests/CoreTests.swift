@@ -159,6 +159,42 @@ import Testing
         let mode = try FileManager.default.attributesOfItem(atPath: store.url.path)[.posixPermissions] as? Int
         #expect(mode == 0o600)
     }
+    @Test func privateKeyMaterialAndKeychainStorage() throws {
+        let openSSH = Data("-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaA==\n-----END OPENSSH PRIVATE KEY-----\n".utf8)
+        #expect(throws: Never.self) { try PrivateKeyMaterial.validate(openSSH) }
+        #expect(throws: Never.self) { try PrivateKeyMaterial.validate(Data("-----BEGIN RSA PRIVATE KEY-----\nAA\n".utf8)) }
+        for invalid in ["ssh-ed25519 AAAAC3Nza user@mac\n", "PuTTY-User-Key-File-3: ssh-ed25519\n", "", "hello"] {
+            #expect(throws: MacXError.self) { try PrivateKeyMaterial.validate(Data(invalid.utf8)) }
+        }
+        #expect(throws: MacXError.self) {
+            try PrivateKeyMaterial.validate(Data(repeating: 0x41, count: PrivateKeyMaterial.maximumBytes + 1))
+        }
+
+        let id = "test.key.\(UUID().uuidString)"
+        defer { try? CredentialStore.saveData(nil, id: id) }
+        try CredentialStore.saveData(openSSH, id: id)
+        #expect(try CredentialStore.readData(id) == openSSH)
+        try CredentialStore.saveData(nil, id: id)
+        #expect(try CredentialStore.readData(id) == nil)
+
+        var host = HostProfile()
+        host.hostname = "server"
+        host.username = "user"
+        host.authentication = .privateKey
+        #expect(throws: MacXError.self) { try host.validate() }
+        host.keyInKeychain = true
+        #expect(throws: Never.self) { try host.validate() }
+        #expect(host.privateKeyCredentialID != host.credentialID)
+        var legacy = try JSONSerialization.jsonObject(with: JSONEncoder().encode(host)) as! [String: Any]
+        legacy.removeValue(forKey: "keyInKeychain")
+        #expect(try JSONDecoder().decode(HostProfile.self, from: JSONSerialization.data(withJSONObject: legacy)).keyInKeychain == false)
+
+        var config = AppConfiguration()
+        config.lastKeyDirectory = "/Users/mock/keys"
+        #expect(try JSONDecoder().decode(AppConfiguration.self, from: JSONEncoder().encode(config)).lastKeyDirectory == "/Users/mock/keys")
+        #expect(UserDirectories.ssh.lastPathComponent == ".ssh")
+        #expect(!UserDirectories.ssh.path.contains("/Library/Containers/"))
+    }
     @Test func sortsByNameOrModifiedTimeWithFoldersFirst() throws {
         func entry(_ name: String, modified: UInt64, directory: Bool = false) -> RemoteEntry {
             RemoteEntry(path: "/data/" + name, name: name,

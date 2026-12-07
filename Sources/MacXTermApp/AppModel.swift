@@ -98,9 +98,11 @@ import UniformTypeIdentifiers
         }
         do { try configurationStore?.save(configuration) } catch { errorMessage = error.localizedDescription }
     }
-    func saveHost(_ host: HostProfile, secret: String?) throws {
+    @discardableResult
+    func saveHost(_ host: HostProfile, secret: String?, privateKey: Data? = nil) throws -> HostProfile {
         guard writable else { throw MacXError.message("原配置未成功载入，已禁止覆盖。") }
         try host.validate()
+        var host = host
         let connectionChanged =
             configuration.hosts.first(where: { $0.id == host.id }).map { previous in
                 previous.hostname != host.hostname || previous.port != host.port || previous.username != host.username
@@ -114,6 +116,16 @@ import UniformTypeIdentifiers
         }
         if host.connectionType == .ssh && host.authentication == .privateKey && !host.rememberCredential {
             try CredentialStore.save(nil, id: host.credentialID)
+        }
+        if host.connectionType == .ssh && host.authentication == .privateKey && host.rememberCredential {
+            let material = try privateKey ?? CredentialStore.readData(host.privateKeyCredentialID)
+                ?? loadPrivateKey(from: host.keyBookmark)
+            try PrivateKeyMaterial.validate(material)
+            try CredentialStore.saveData(material, id: host.privateKeyCredentialID)
+            host.keyInKeychain = true
+        } else {
+            try CredentialStore.saveData(nil, id: host.privateKeyCredentialID)
+            host.keyInKeychain = false
         }
         if let secret {
             if host.connectionType == .rdp { setDesktopPassword(secret, hostID: host.id) }
@@ -136,6 +148,26 @@ import UniformTypeIdentifiers
                 tab.status = "主机连接参数已更新，请重新连接"
             }
         }
+        return host
+    }
+    private func loadPrivateKey(from bookmark: Data?) throws -> Data {
+        guard let bookmark else { throw MacXError.message("请先选择私钥文件。") }
+        let (url, _) = try BookmarkStore.resolve(bookmark, readOnly: true)
+        let lease = SecurityScopedResource(url)
+        defer { withExtendedLifetime(lease) {} }
+        do { return try PrivateKeyMaterial.load(url) } catch {
+            throw MacXError.message("无法读取原私钥文件，请重新选择私钥：" + error.localizedDescription)
+        }
+    }
+    /// The key picker opens where the last key came from, or ~/.ssh the first time.
+    var privateKeyPanelDirectory: URL {
+        configuration.lastKeyDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? UserDirectories.ssh
+    }
+    func rememberPrivateKeyDirectory(_ key: URL) {
+        let folder = key.deletingLastPathComponent().path
+        guard configuration.lastKeyDirectory != folder else { return }
+        configuration.lastKeyDirectory = folder
+        saveConfiguration()
     }
     func deleteHost(_ host: HostProfile) {
         guard !edits.contains(where: { $0.hostID == host.id }) else {
@@ -153,6 +185,7 @@ import UniformTypeIdentifiers
         configuration.hosts.removeAll { $0.id == host.id }
         configuration.tunnels.removeAll { $0.hostID == host.id }
         do { try CredentialStore.save(nil, id: host.credentialID) } catch { errorMessage = error.localizedDescription }
+        try? CredentialStore.saveData(nil, id: host.privateKeyCredentialID)
         credentials[host.credentialID] = nil
         credentials["desktop.\(host.id)"] = nil
         saveConfiguration()
@@ -281,14 +314,26 @@ import UniformTypeIdentifiers
         guard !isShuttingDown else { throw CancellationError() }
         let secret = try secretFor(host)
         var keyURL: URL?
+        var keyData: Data?
+        var keyLoadedFromFile = false
         var keyBookmark = host.keyBookmark
-        if let bookmark = host.keyBookmark, host.authentication == .privateKey {
-            let (url, updated) = try BookmarkStore.resolve(bookmark)
-            keyURL = url
-            if let updated { keyBookmark = updated }
-            if let updated, let i = configuration.hosts.firstIndex(where: { $0.id == host.id }) {
-                configuration.hosts[i].keyBookmark = updated
-                saveConfiguration()
+        if host.connectionType == .ssh, host.authentication == .privateKey {
+            // A Keychain copy works even after the original key file moves or loses its authorization.
+            keyData = (try? CredentialStore.readData(host.privateKeyCredentialID)) ?? nil
+            if keyData == nil, let bookmark = host.keyBookmark {
+                let (url, updated) = try BookmarkStore.resolve(bookmark, readOnly: true)
+                keyURL = url
+                if let updated { keyBookmark = updated }
+                if let updated, let i = configuration.hosts.firstIndex(where: { $0.id == host.id }) {
+                    configuration.hosts[i].keyBookmark = updated
+                    saveConfiguration()
+                }
+                if host.rememberCredential {
+                    let lease = SecurityScopedResource(url)
+                    defer { withExtendedLifetime(lease) {} }
+                    keyData = try? PrivateKeyMaterial.load(url)
+                    keyLoadedFromFile = keyData != nil
+                }
             }
         }
         return try await withTaskCancellationHandler {
@@ -307,7 +352,10 @@ import UniformTypeIdentifiers
                 configuration.knownHosts[identity.id] = identity.key
                 saveConfiguration()
             }
-            do { try await service.authenticate(host: host, credentials: .init(secret: secret, keyURL: keyURL)) } catch
+            do {
+                try await service.authenticate(
+                    host: host, credentials: .init(secret: secret, keyURL: keyURL, keyData: keyData))
+            } catch
             {
                 credentials[host.credentialID] = nil
                 if !Task.isCancelled { try? CredentialStore.save(nil, id: host.credentialID) }
@@ -322,6 +370,16 @@ import UniformTypeIdentifiers
             {
                 do {
                     try CredentialStore.save(secret, id: host.credentialID)
+                    if keyLoadedFromFile, let keyData {
+                        // Hosts saved before Keychain key storage migrate after one successful login.
+                        try CredentialStore.saveData(keyData, id: host.privateKeyCredentialID)
+                        if let index = configuration.hosts.firstIndex(where: { $0.id == host.id }),
+                            !configuration.hosts[index].keyInKeychain
+                        {
+                            configuration.hosts[index].keyInKeychain = true
+                            saveConfiguration()
+                        }
+                    }
                     if host.authentication == .password,
                         let index = configuration.hosts.firstIndex(where: { $0.id == host.id }),
                         !configuration.hosts[index].rememberCredential
@@ -363,7 +421,14 @@ import UniformTypeIdentifiers
         credentials[host.credentialID] = nil
         credentials["desktop.\(host.id)"] = nil
         for tab in desktopSessions where tab.host.id == host.id { tab.discardPassword() }
-        do { try CredentialStore.save(nil, id: host.credentialID) } catch { errorMessage = error.localizedDescription }
+        do {
+            try CredentialStore.save(nil, id: host.credentialID)
+            try CredentialStore.saveData(nil, id: host.privateKeyCredentialID)
+        } catch { errorMessage = error.localizedDescription }
+        if let i = configuration.hosts.firstIndex(where: { $0.id == host.id }), configuration.hosts[i].keyInKeychain {
+            configuration.hosts[i].keyInKeychain = false
+            saveConfiguration()
+        }
     }
     func loadDirectory(_ tab: TerminalSession, path: String? = nil) {
         let generation = UUID()

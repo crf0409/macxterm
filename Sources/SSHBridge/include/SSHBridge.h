@@ -17,6 +17,7 @@ int mx_connect(MXSSH *s, const char *host, int port);
 const void *mx_hostkey(MXSSH *s, size_t *length, int *type);
 int mx_auth_password(MXSSH *s, const char *username, const char *password);
 int mx_auth_key(MXSSH *s, const char *username, const char *keypath, const char *passphrase);
+int mx_auth_key_memory(MXSSH *s, const char *username, const char *key, size_t keylen, const char *passphrase);
 MXChannel *mx_terminal(MXSSH *s, int cols, int rows);
 MXChannel *mx_exec(MXSSH *s, const char *command);
 int mx_exit_status(MXChannel *c);

@@ -29,10 +29,12 @@ public struct HostProfile: Identifiable, Codable, Hashable, Sendable {
     public var rememberCredential = false
     public var connectionType: HostConnectionType = .ssh
     public var remoteDesktop = RemoteDesktopConfiguration()
+    /// The private key's contents are in the Keychain, so connecting no longer needs the file bookmark.
+    public var keyInKeychain = false
     public init() {}
     private enum CodingKeys: String, CodingKey {
         case id, name, group, hostname, port, username, authentication, keyBookmark, keyDisplayName,
-            rememberCredential, connectionType, remoteDesktop
+            rememberCredential, connectionType, remoteDesktop, keyInKeychain
     }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -48,8 +50,10 @@ public struct HostProfile: Identifiable, Codable, Hashable, Sendable {
         rememberCredential = try c.decode(Bool.self, forKey: .rememberCredential)
         connectionType = try c.decodeIfPresent(HostConnectionType.self, forKey: .connectionType) ?? .ssh
         remoteDesktop = try c.decodeIfPresent(RemoteDesktopConfiguration.self, forKey: .remoteDesktop) ?? .init()
+        keyInKeychain = try c.decodeIfPresent(Bool.self, forKey: .keyInKeychain) ?? false
     }
     public var credentialID: String { "host.\(id.uuidString).\(authentication.rawValue)" }
+    public var privateKeyCredentialID: String { "host.\(id.uuidString).privateKeyData" }
     public var shouldRememberCredential: Bool { authentication == .password || rememberCredential }
     public var endpoint: String {
         connectionType == .rdp ? remoteDesktop.endpoint(for: self) : "\(username)@\(hostname):\(port)"
@@ -60,7 +64,7 @@ public struct HostProfile: Identifiable, Codable, Hashable, Sendable {
             !username.isEmpty, ![hostname, username].contains(where: { $0.contains("\0") || $0.contains("\n") }),
             (1...65535).contains(port)
         else { throw MacXError.message("请填写有效的主机、用户名与 SSH 端口（1–65535）。") }
-        if authentication == .privateKey && keyBookmark == nil { throw MacXError.message("请选择私钥文件。") }
+        if authentication == .privateKey && keyBookmark == nil && !keyInKeychain { throw MacXError.message("请选择私钥文件。") }
     }
 }
 public enum TunnelKind: String, Codable, CaseIterable, Sendable {
@@ -151,6 +155,31 @@ public struct RemoteEntry: Identifiable, Hashable, Sendable {
     }
 }
 public enum RemoteSortField: String, Codable, CaseIterable, Sendable { case name, modified }
+public enum PrivateKeyMaterial {
+    public static let maximumBytes = 64 * 1024
+    /// Reads a key file the user selected; the caller holds its security scope.
+    public static func load(_ url: URL) throws -> Data {
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size <= maximumBytes else { throw MacXError.message("私钥文件过大，请确认选择的是 SSH 私钥。") }
+        let data = try Data(contentsOf: url)
+        try validate(data)
+        return data
+    }
+    public static func validate(_ data: Data) throws {
+        guard !data.isEmpty, data.count <= maximumBytes, let text = String(data: data, encoding: .utf8) else {
+            throw MacXError.message("私钥文件为空、过大或不是文本格式的 SSH 私钥。")
+        }
+        if text.contains("PRIVATE KEY-----") { return }
+        if text.hasPrefix("PuTTY-User-Key-File") {
+            throw MacXError.message("暂不支持 PuTTY .ppk 私钥，请先用 puttygen 转换为 OpenSSH 格式。")
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("ssh-") || trimmed.hasPrefix("ecdsa-") || trimmed.hasPrefix("sk-") {
+            throw MacXError.message("选择的是公钥（.pub），请选择同名但不带 .pub 的私钥文件。")
+        }
+        throw MacXError.message("无法识别的私钥格式，请选择 OpenSSH 或 PEM 格式的私钥文件。")
+    }
+}
 public enum RemotePath {
     public static func join(_ directory: String, _ name: String) throws -> String {
         guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\0") else {
@@ -195,11 +224,12 @@ public struct AppConfiguration: Codable, Sendable {
     public var showHiddenFiles = true
     public var fileSortField: RemoteSortField = .name
     public var fileSortAscending = true
+    public var lastKeyDirectory: String?
     public init() {}
     private enum CodingKeys: String, CodingKey {
         case version, hosts, tunnels, knownHosts, editDirectoryBookmark, editorBookmark,
             editorDisplayName, downloadDirectoryBookmark, terminalTheme, showHiddenFiles,
-            fileSortField, fileSortAscending
+            fileSortField, fileSortAscending, lastKeyDirectory
     }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -216,6 +246,7 @@ public struct AppConfiguration: Codable, Sendable {
         // An unknown sort value must not block loading hosts and credentials.
         fileSortField = (try? c.decodeIfPresent(RemoteSortField.self, forKey: .fileSortField)) ?? .name
         fileSortAscending = try c.decodeIfPresent(Bool.self, forKey: .fileSortAscending) ?? true
+        lastKeyDirectory = try c.decodeIfPresent(String.self, forKey: .lastKeyDirectory)
     }
 }
 public enum TransferDirection: String, Codable, Sendable { case upload, download, edit }

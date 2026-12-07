@@ -19,9 +19,12 @@ final class SSHWorker: @unchecked Sendable {
 public struct SessionCredentials: Sendable {
     public let secret: String
     public let keyURL: URL?
-    public init(secret: String, keyURL: URL? = nil) {
+    /// Private key contents from the Keychain; preferred over `keyURL` when present.
+    public let keyData: Data?
+    public init(secret: String, keyURL: URL? = nil, keyData: Data? = nil) {
         self.secret = secret
         self.keyURL = keyURL
+        self.keyData = keyData
     }
 }
 public final class SSHSessionService: Sendable {
@@ -45,6 +48,14 @@ public final class SSHSessionService: Sendable {
             switch host.authentication {
             case .password: result = mx_auth_password(w.handle, host.username, credentials.secret)
             case .privateKey:
+                if let keyData = credentials.keyData {
+                    result = keyData.withUnsafeBytes { buffer in
+                        mx_auth_key_memory(
+                            w.handle, host.username, buffer.baseAddress?.assumingMemoryBound(to: CChar.self),
+                            buffer.count, credentials.secret)
+                    }
+                    break
+                }
                 guard let url = credentials.keyURL else { throw MacXError.message("私钥授权已失效，请重新选择。") }
                 let lease = SecurityScopedResource(url)
                 defer { withExtendedLifetime(lease) {} }
